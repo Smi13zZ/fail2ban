@@ -602,9 +602,41 @@ def clear_events() -> None:
 # 双语消息
 # ---------------------------------------------------------------------------
 
+def ui_lang() -> str:
+    """当前界面语言：'zh' 或 'en'。
+
+    prefs.json 里 lang 为空表示「跟随浏览器」，那种情况下服务端推不出具体语言，
+    按中文处理 —— 与面板的默认语言一致。
+    """
+    try:
+        lang = str(store.load_prefs().get("lang") or "").strip().lower()
+    except Exception:                       # noqa: BLE001 - 读不到偏好不影响推送
+        return "zh"
+    return "en" if lang.startswith("en") else "zh"
+
+
 def bilingual_title(zh: str, en: str) -> str:
-    """标题统一是「中文 / English」。"""
+    """标题统一是「中文 / English」。
+
+    保留这个函数是为了兼容旧调用点；新的推送改用 render_title()，按界面语言
+    只发一种，不再拼双语。
+    """
     return "%s / %s" % (zh, en)
+
+
+def render_title(zh: str, en: str, lang: str = "") -> str:
+    """按语言挑一个标题（不拼双语）。lang 为空时读当前界面语言。"""
+    if not lang:
+        lang = ui_lang()
+    return str(en if str(lang).lower().startswith("en") else zh)
+
+
+def render_text(zh_lines, en_lines, lang: str = "") -> str:
+    """按语言挑一段正文；行之间用换行连，空列表就是空串。"""
+    if not lang:
+        lang = ui_lang()
+    lines = en_lines if str(lang).lower().startswith("en") else zh_lines
+    return "\n".join(str(line) for line in (lines or []) if line is not None).strip()
 
 
 def bilingual_text(zh_lines, en_lines) -> str:
@@ -643,10 +675,11 @@ def _shorten_ips(ips, limit: int = 10) -> tuple[str, int]:
 
 
 def format_test(channel_name: str = "") -> tuple[str, str]:
-    """测试通知的标题与正文，与新版本推送走同一套双语排版。"""
+    """测试通知的标题与正文，与真实事件走同一套按语言的排版。"""
     name_zh = str(channel_name or "").strip() or "该"
     name_en = str(channel_name or "").strip() or "this"
-    title = bilingual_title("Fail2ban 测试通知", "Notification test")
+    lang = ui_lang()
+    title = render_title("Fail2ban 测试通知", "Fail2ban notification test", lang)
     now = _stamp()
     zh = [
         "收到这条消息说明「%s」渠道配置正确。" % name_zh,
@@ -658,7 +691,7 @@ def format_test(channel_name: str = "") -> tuple[str, str]:
         "Ban, unban and service alerts are delivered here.",
         "Time: %s" % now,
     ]
-    return title, bilingual_text(zh, en)
+    return title, render_text(zh, en, lang)
 
 
 def format_event(event: dict) -> tuple[str, str]:
@@ -1317,48 +1350,51 @@ class Watcher(threading.Thread):
     # -- 事件文本（中英双语，判题与推送共用同一段） -------------------------
 
     def _service_event(self, kind: str) -> dict:
+        lang = ui_lang()
         if kind == "serviceRecover":
-            title = bilingual_title("Fail2ban 服务已恢复", "Fail2ban service recovered")
-            text = bilingual_text(
+            title = render_title("Fail2ban 服务已恢复", "Fail2ban service recovered", lang)
+            text = render_text(
                 ["fail2ban 已恢复响应，防护策略重新生效。",
                  "时间：%s" % _stamp()],
                 ["fail2ban is responding again; the rules are back in effect.",
                  "Time: %s" % _stamp()],
-            )
+                lang)
             return record_event("serviceRecover", title, text)
-        title = bilingual_title("Fail2ban 服务异常", "Fail2ban service down")
-        text = bilingual_text(
+        title = render_title("Fail2ban 服务异常", "Fail2ban service down", lang)
+        text = render_text(
             ["fail2ban 无响应，当前可能未在防护。请检查服务状态。",
              "时间：%s" % _stamp()],
             ["fail2ban is not responding; the box may be unprotected right now.",
              "Time: %s" % _stamp()],
-        )
+            lang)
         return record_event("serviceDown", title, text)
 
     def _ban_event(self, jail: str, ips: list) -> dict:
+        lang = ui_lang()
         shown, more = _shorten_ips(ips)
-        title = bilingual_title("Fail2ban 封禁了 %d 个 IP" % len(ips),
-                                "Fail2ban banned %d IP(s)" % len(ips))
-        text = bilingual_text(
+        title = render_title("Fail2ban 封禁了 %d 个 IP" % len(ips),
+                             "Fail2ban banned %d IP(s)" % len(ips), lang)
+        text = render_text(
             ["Jail：%s" % jail,
              "IP：%s%s" % (shown, "（其余 %d 个省略）" % more if more else ""),
              "时间：%s" % _stamp()],
             ["Jail: %s" % jail,
              "IP: %s%s" % (shown, " (and %d more)" % more if more else ""),
              "Time: %s" % _stamp()],
-        )
+            lang)
         return record_event("ban", title, text, jail=jail, ips=ips)
 
     def _unban_event(self, jail: str, ips: list) -> dict:
+        lang = ui_lang()
         shown, more = _shorten_ips(ips)
-        title = bilingual_title("Fail2ban 解封了 %d 个 IP" % len(ips),
-                                "Fail2ban unbanned %d IP(s)" % len(ips))
-        text = bilingual_text(
+        title = render_title("Fail2ban 解封了 %d 个 IP" % len(ips),
+                             "Fail2ban unbanned %d IP(s)" % len(ips), lang)
+        text = render_text(
             ["Jail：%s" % jail,
              "IP：%s%s" % (shown, "（其余 %d 个省略）" % more if more else ""),
              "时间：%s" % _stamp()],
             ["Jail: %s" % jail,
              "IP: %s%s" % (shown, " (and %d more)" % more if more else ""),
              "Time: %s" % _stamp()],
-        )
+            lang)
         return record_event("unban", title, text, jail=jail, ips=ips)

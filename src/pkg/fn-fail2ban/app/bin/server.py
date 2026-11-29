@@ -1999,14 +1999,17 @@ def main() -> int:
     def _announce_update(info):
         latest = str(info.get("latest") or "").strip()
         current = app_version()
-        title = notify.bilingual_title("Fail2ban 面板有新版本", "Fail2ban panel update available")
-        text = notify.bilingual_text(
+        lang = notify.ui_lang()
+        title = notify.render_title("Fail2ban 面板有新版本", "Fail2ban panel update available",
+                                    lang)
+        text = notify.render_text(
             ["当前版本：%s" % (current or "未知"),
              "最新版本：%s" % (latest or "未知"),
              "时间：%s" % time.strftime("%Y-%m-%d %H:%M:%S")],
             ["Current version: %s" % (current or "unknown"),
              "Latest version: %s" % (latest or "unknown"),
              "Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S")],
+            lang,
         )
         event = notify.record_event("update", title, text)
         notify.dispatch(event)

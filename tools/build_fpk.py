@@ -13,6 +13,7 @@ Usage:  python tools/build_fpk.py [--host fnos-test]
 import argparse
 import os
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -71,6 +72,25 @@ def run(argv):
     return proc.stdout
 
 
+def run_unit_tests():
+    """通知格式的单元测试：语言跟随、11 种渠道、字节裁剪。
+
+    这几条是「发出去的文字长什么样」的契约，语法检查完全看不见；坏掉了
+    只有真收到推送的人才会发现，所以在打包前拦一道。
+    """
+    test = os.path.join(ROOT, "tmp", "_unit", "test_notify_lang.py")
+    if not os.path.isfile(test):
+        print("       跳过（不存在）：test_notify_lang.py")
+        return
+    proc = subprocess.run([sys.executable, test], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        sys.stderr.write(proc.stdout or "")
+        sys.stderr.write(proc.stderr or "")
+        raise SystemExit("通知格式测试失败，已中止打包")
+    print("       通过：test_notify_lang.py")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="fnos-test")
@@ -78,6 +98,7 @@ def main():
     args = ap.parse_args()
 
     check_tree()
+    run_unit_tests()
     version = manifest_field("version", "0.0.0")
     platform = manifest_field("platform", "all")
     os.makedirs(OUT, exist_ok=True)
