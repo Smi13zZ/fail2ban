@@ -91,6 +91,19 @@ def run_unit_tests():
     print("       通过：test_notify_lang.py")
 
 
+
+    # 四款应用的代理收敛规则必须一致（跨产品检查）
+    _proxy_test = os.path.join(ROOT, "tmp", "_unit",
+                               "test_proxy_consistency.py")
+    if os.path.exists(_proxy_test):
+        print("       -> test_proxy_consistency.py")
+        _r = subprocess.run([sys.executable, _proxy_test],
+                            capture_output=True, text=True,
+                            encoding="utf-8")
+        if _r.returncode != 0:
+            print((_r.stdout or "")[-1500:])
+            raise SystemExit("ä»£çä¸è´æ§æµè¯å¤±è´¥")
+        print("       通过：test_proxy_consistency.py")
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="fnos-test")

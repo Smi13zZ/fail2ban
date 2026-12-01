@@ -235,10 +235,12 @@
     '<path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 13.7 4.7L20 15.5"/>' +
     '<path d="M20 20v-4.5h-4.5"/></svg>';
 
-  // 「一键更新」的下载图标：与刷新图标同一套线条（24 的 viewBox、描边 1.8），
+  // 「一键更新」的火箭图标：与刷新图标同一套线条（24 的 viewBox、描边 1.8），
   // 两个按钮并排时线条粗细看起来一致。
-  var DOWNLOAD_ICON = SVG_OPEN + '<path d="M12 3.5v11"/>' +
-    '<path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4.5 19.5h15"/></svg>';
+  var DOWNLOAD_ICON = SVG_OPEN + '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/>' +
+    '<path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 6.5-6 9a22.35 22.35 0 0 1-3.95 2z"/>' +
+    '<path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/>' +
+    '<path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>';
 
   var COLLAPSE_ICONS = {
     collapsed: SVG_OPEN + '<rect x="3" y="3" width="18" height="18" rx="2"/>' +
@@ -3664,6 +3666,27 @@
     // 卡片脚注：这句讲的是自动检查的节奏，属于整张卡的注解，
     // 不是上面某个字段的说明 —— 与「存储 / 通知」两张卡的脚注同一档。
     html += '<div class="card-note">' + esc(t('update.autoCheck')) + '</div>';
+
+    /* 更新代理：设备直连 GitHub 不通时用。只作用于「查新版本」与「下载更新包」，
+       不动封禁/通知那些请求 —— 用户配它是为了连 GitHub，不是让整个面板绕道。
+       输入框的值走 state.prefs.updateProxy，保存打到 /api/prefs。 */
+    var proxyVal = String((state.prefs && state.prefs.updateProxy) || '');
+    html += '<div class="sep"></div>' +
+      '<div class="proxybox">' +
+      '<div class="proxyhead">' + esc(t('update.proxyTitle')) + '</div>' +
+      '<div class="hint" style="margin:0 0 8px">' + esc(t('update.proxyDesc')) + '</div>' +
+      '<div class="row wrap" style="gap:8px;align-items:center">' +
+      '<input class="input mono" type="text" id="upProxyInput" style="flex:1 1 220px"' +
+      ' placeholder="' + esc(t('update.proxyPlaceholder')) + '"' +
+      ' value="' + esc(proxyVal) + '">' +
+      '<button class="btn sm" type="button" data-act="update-proxy-save">' +
+      esc(t('update.proxySave')) + '</button>' +
+      (proxyVal ? '<button class="btn sm" type="button" data-act="update-proxy-clear">' +
+        esc(t('update.proxyClear')) + '</button>' : '') +
+      '</div>' +
+      '<div class="hint" style="margin-top:8px">' + esc(t('update.proxyHint')) + '</div>' +
+      '</div>';
+
     html += '</div>';
     return html;
   }
@@ -4187,8 +4210,30 @@
     if (!ok && inSettingsTab('update')) renderSettings();
   }
 
-  function startUpgrade(button) {
-    var info = updateInfo() || {};
+  /* 保存更新代理。clearOnly=true 时清空（取消代理）。
+     后端会把地址收敛（补 http://、丢掉不支持的协议），所以保存后用返回值更新
+     state.prefs 并重绘 —— 让输入框显示的是真正生效的值，而不是用户敲的那串。 */
+  function saveUpdateProxy(clearOnly) {
+    var input = $('#upProxyInput');
+    var value = clearOnly ? '' : String((input && input.value) || '').trim();
+    var prefs = Object.assign({}, state.prefs || {}, { updateProxy: value });
+    api('prefs', { method: 'PUT', body: { prefs: prefs } }).then(function (data) {
+      state.prefs = (data && data.prefs) || prefs;
+      var applied = String(state.prefs.updateProxy || '');
+      if (value && !applied) {
+        /* 填了不支持的协议（比如 socks://）会被收敛成空串。必须说出来，
+           否则用户以为代理生效了，实际还在直连。 */
+        toast(t('update.proxyUnsupported'), 'err');
+      } else {
+        toast(t(applied ? 'update.proxySaved' : 'update.proxyCleared'));
+      }
+      render();
+    }).catch(function (e) {
+      toast(String((e && e.message) || e), 'err');
+    });
+  }
+
+  function startUpgrade(button) {    var info = updateInfo() || {};
     var target = info.latest || "";
     // 升级用站内模态确认：window.confirm 是同步阻塞的，
     // 遮罩起来以后它会把轮询一起卡住，看起来像升级卡死。
@@ -5521,6 +5566,11 @@
 
     if (act === 'update-check') { checkUpdate(true, trigger); return; }
     if (act === 'update-install') { startUpgrade(trigger); return; }
+
+    /* 更新代理：保存时后端会收敛地址（补 http://、丢掉不支持的协议），
+       所以保存后用返回的 prefs 重绘，让输入框显示真正生效的值。 */
+    if (act === 'update-proxy-save') { saveUpdateProxy(false); return; }
+    if (act === 'update-proxy-clear') { saveUpdateProxy(true); return; }
 
     if (act === 'channel-new') { openChannelEditor(null); return; }
 

@@ -51,6 +51,9 @@ DEFAULT_PREFS: dict = {
     "logLines": 400,
     "autoReload": True,
     "confirmDanger": True,
+    # 更新专用代理：只作用于「查新版本」与「下载更新包」，空串 = 直连。
+    # 放在 prefs 里而不是 jail 设置里：它属于面板自身的行为。
+    "updateProxy": "",
 }
 
 # 每个偏好的合法取值：load / save 都过一遍，坏值回落默认，
@@ -78,6 +81,9 @@ def _clean_pref(key: str, value):
         return max(20, min(5000, number))
     if key in ("autoReload", "confirmDanger"):
         return bool(value)
+    if key == "updateProxy":
+        # 代理地址是自由字符串，但必须是字符串且别长到把配置撑坏。
+        return str(value or "").strip()[:2048]
     return value if value is not None else default
 
 

@@ -255,6 +255,62 @@ def _user_agent():
     return "fn-fail2ban/" + version
 
 
+# --------------------------------------------------------------------- proxy
+
+#: 更新专用代理：只作用于「查新版本」与「下载更新包」。
+#: 空串 = 直连。带认证写成 http://user:pass@host:port。
+_PROXY = {"url": ""}
+_PROXY_SCHEMES = ("http://", "https://")
+
+
+def normalize_proxy(value):
+    """把用户填的地址收敛成可直接用的形式；不支持或为空返回空串（直连）。
+
+    「填了 host:port 忘了协议」最常见，自动补 http:// —— 否则 urllib 会把它
+    当成相对路径，报一个完全看不懂的错。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "http://" + text
+    if not text.lower().startswith(_PROXY_SCHEMES):
+        return ""
+    return text
+
+
+def proxy_unsupported(value):
+    """填的值像是代理地址但协议不支持时返回 True（用于给用户提示）。"""
+    text = str(value or "").strip().lower()
+    if not text:
+        return False
+    return "://" in text and not text.startswith(_PROXY_SCHEMES)
+
+
+def set_proxy(value):
+    """设置更新专用代理，返回收敛后的值。"""
+    _PROXY["url"] = normalize_proxy(value)
+    return _PROXY["url"]
+
+
+def get_proxy():
+    return _PROXY["url"]
+
+
+def _opener(url):
+    """配了代理就返回带 ProxyHandler 的 opener，否则 None（保持默认行为）。
+
+    返回 None 而不是空 ProxyHandler：后者会顺手禁掉环境变量里的代理，
+    在我们没配置的时候反而改变了默认行为。
+    """
+    proxy = _PROXY["url"]
+    if not proxy:
+        return None
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy, "https": proxy}),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+
+
 def _http_get(url, timeout, accept=None):
     """GET 一个 URL 取回文本，把每种失败翻译成 CheckError。
 
@@ -265,8 +321,11 @@ def _http_get(url, timeout, accept=None):
     if accept:
         headers["Accept"] = accept
     req = urllib.request.Request(url, headers=headers)
+    opener = _opener(url)
     try:
-        if url.lower().startswith("https"):
+        if opener is not None:
+            resp = opener.open(req, timeout=timeout)
+        elif url.lower().startswith("https"):
             resp = urllib.request.urlopen(
                 req, timeout=timeout, context=ssl.create_default_context())
         else:

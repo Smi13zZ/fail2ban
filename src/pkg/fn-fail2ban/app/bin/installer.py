@@ -37,6 +37,18 @@ import time
 import urllib.error
 import urllib.request
 
+#: 由 server 启动时注入：url -> opener（未配代理时返回 None）。
+#: installer 不能直接 import update（会循环依赖），所以用注入的方式拿到
+#: 「按当前代理配置造 opener」这一个能力。
+update_mod = None
+
+
+def set_update_module(mod):
+    """注册提供 _opener(url) 的模块；传 None 恢复直连。"""
+    global update_mod
+    update_mod = mod if (mod is not None and hasattr(mod, "_opener")) else None
+
+
 APP_NAME = "fn-fail2ban"
 # 状态机：idle → checking → downloading → installing →（进程被换掉）→ idle；
 # 任何一步失败都落到 failed，而 failed 是终态 —— 只有下一次尝试才会把它顶掉。
@@ -531,7 +543,16 @@ def download(url, dest, limit=DOWNLOAD_LIMIT, on_progress=None, timeout=HTTP_TIM
     total = 0
     expect = 0
     try:
-        resp = urllib.request.urlopen(req, timeout=timeout)
+        # 下载与查版本走同一套代理配置：用户在更新页填了代理，两处都要生效，
+        # 否则会出现「能查到新版本但下载一直超时」这种半通不通的状态。
+        opener = None
+        if update_mod is not None:
+            try:
+                opener = update_mod._opener(url)
+            except Exception:
+                opener = None
+        resp = opener.open(req, timeout=timeout) if opener is not None \
+            else urllib.request.urlopen(req, timeout=timeout)
     except Exception as exc:
         # 打开失败（DNS / 超时 / TLS / 403 / 404）都由 error_code 归一个码出来，
         # 认不出来的才落到空码 + 原文。

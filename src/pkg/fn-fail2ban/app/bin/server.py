@@ -38,7 +38,7 @@ import store  # noqa: E402
 import update  # noqa: E402
 
 APP_NAME = os.environ.get("TRIM_APPNAME") or "fn-fail2ban"
-APP_VERSION = "26.12.2"
+APP_VERSION = "26.12.3"
 PORT = int(os.environ.get("TRIM_SERVICE_PORT") or os.environ.get("F2B_PORT") or 18752)
 BIND_ADDR = os.environ.get("F2B_BIND") or "0.0.0.0"
 READY_FILE = os.environ.get("F2B_READYFILE") or os.path.join(store.VAR_DIR, "server.ready")
@@ -971,7 +971,18 @@ def h_prefs_get(handler, params, body):
 
 
 def h_prefs_put(handler, params, body):
-    return {"prefs": store.save_prefs(body.get("prefs") or {})}
+    prefs = store.save_prefs(body.get("prefs") or {})
+    # 代理改了立刻生效，不必重启：填完地址马上去点「检查更新」
+    # 就该走新代理，否则用户会以为没保存成功。
+    try:
+        applied = update.set_proxy(prefs.get("updateProxy") or "")
+        if applied != str(prefs.get("updateProxy") or "").strip():
+            # 地址被收敛了（补了 http:// 或丢掉不支持的协议）：
+            # 回写给前端，否则界面上的和实际生效的不一致。
+            prefs = store.save_prefs({"updateProxy": applied})
+    except Exception as _exc:  # noqa: BLE001
+        print("[%s] 应用代理失败：%r" % (time.strftime("%F %T"), _exc), flush=True)
+    return {"prefs": prefs}
 
 
 def h_fnknock_get(handler, params, body):
@@ -2007,6 +2018,17 @@ def main() -> int:
             str(info.get("notes") or ""), lang)
         event = notify.record_event("update", title, text)
         notify.dispatch(event)
+
+    # 更新专用代理：
+    # 1) 启动时读一次配置装到 update 模块上，后台轮询与手动检查都会用它；
+    # 2) 把 update 模块交给 installer，让「下载安装包」与「查版本」
+    #    走同一条出网路径，否则会出现「能查到新版本但下载一直超时」。
+    try:
+        _proxy = str((notify.load_settings() or {}).get("update_proxy") or "")
+        update.set_proxy(_proxy)
+        installer.set_update_module(update)
+    except Exception as _exc:  # noqa: BLE001 - 配个坏代理不能让面板起不来
+        print("[%s] 代理初始化失败：%r" % (time.strftime("%F %T"), _exc), flush=True)
 
     try:
         threading.Thread(

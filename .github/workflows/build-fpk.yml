@@ -115,10 +115,6 @@ jobs:
             flag && /^## / {exit}
             flag {print}
           ' CHANGELOG.md > /tmp/release-body.md
-          printf '\n### 安装\n\n1. 下载下方 %s-%s-%s.fpk\n' \
-            "${{ steps.meta.outputs.app }}" "${ver}" "${{ steps.meta.outputs.platform }}" >> /tmp/release-body.md
-          printf '2. 飞牛 fnOS → 应用中心 → 手动安装 → 选择该文件\n' >> /tmp/release-body.md
-          printf '3. 已安装旧版本的，直接在应用中心点升级即可，已有配置与数据保留\n' >> /tmp/release-body.md
           echo "----- release body -----"
           cat /tmp/release-body.md
 
