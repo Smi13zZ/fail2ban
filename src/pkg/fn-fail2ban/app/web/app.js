@@ -3698,8 +3698,42 @@
       '<div class="hint">' + esc(t('update.proxyHint')) + '</div>' +
       '</div>';
 
+    /* GitHub Token：匿名 API 额度按出口 IP 每小时 60 次，家用宽带是共享 IP，
+       经常抢不到 —— 表现就是「检查更新提示限流」。带上 token 是 5000 次/小时、
+       按 token 计，而且走完整 JSON 接口，不必退到 atom 那种摊平过的 HTML。 */
+    var tokenVal = String((state.prefs && state.prefs.updateToken) || '');
+    html += '<div class="proxybox">' +
+      '<div class="proxyhead">' + esc(t('update.tokenTitle')) + '</div>' +
+      '<div class="hint">' + esc(t('update.tokenDesc')) + '</div>' +
+      '<div class="row wrap" style="gap:8px;align-items:center">' +
+      '<input class="input mono" type="password" id="upTokenInput" style="flex:1 1 220px"' +
+      ' autocomplete="off" placeholder="' + esc(t('update.tokenPlaceholder')) + '"' +
+      ' value="' + esc(tokenVal) + '">' +
+      '<button class="btn sm" type="button" data-act="update-token-save">' +
+      esc(t('update.tokenSave')) + '</button>' +
+      (tokenVal ? '<button class="btn sm" type="button" data-act="update-token-clear">' +
+        esc(t('update.tokenClear')) + '</button>' : '') +
+      '</div>' +
+      '<div class="hint">' + esc(t('update.tokenHint')) + '</div>' +
+      quotaLine() +
+      '</div>';
+
     html += '</div>';
     return html;
+  }
+
+  /* 配额那一行。数据来自 /api/update 返回的 quota（后端从 x-ratelimit-* 抓）。
+     没查过就什么都不显示；查过就写明是匿名还是带 token、还剩多少。 */
+  function quotaLine() {
+    var info = updateInfo() || {};
+    var q = info.quota || {};
+    if (!q || q.limit === undefined) return '';
+    var text = t('update.quotaLine', {
+      remaining: q.remaining === undefined ? '—' : q.remaining,
+      limit: q.limit,
+      mode: q.authenticated ? t('update.quotaAuthed') : t('update.quotaAnon')
+    });
+    return '<div class="hint">' + esc(text) + '</div>';
   }
 
 
@@ -4239,6 +4273,22 @@
         toast(t(applied ? 'update.proxySaved' : 'update.proxyCleared'));
       }
       render();
+    }).catch(function (e) {
+      toast(String((e && e.message) || e), 'err');
+    });
+  }
+
+  /* 保存 GitHub Token。与代理同样的做法：后端会 trim，用返回值回填输入框。 */
+  function saveUpdateToken(clearOnly) {
+    var input = $('#upTokenInput');
+    var value = clearOnly ? '' : String((input && input.value) || '').trim();
+    var prefs = Object.assign({}, state.prefs || {}, { updateToken: value });
+    api('prefs', { method: 'PUT', body: { prefs: prefs } }).then(function (data) {
+      state.prefs = (data && data.prefs) || prefs;
+      var applied = String(state.prefs.updateToken || '');
+      toast(t(applied ? 'update.tokenSaved' : 'update.tokenCleared'));
+      // token 变了，缓存的版本信息里的配额也该重算 —— 强制查一次
+      return checkUpdate(true);
     }).catch(function (e) {
       toast(String((e && e.message) || e), 'err');
     });
@@ -5582,6 +5632,8 @@
     /* 更新代理：保存时后端会收敛地址（补 http://、丢掉不支持的协议），
        所以保存后用返回的 prefs 重绘，让输入框显示真正生效的值。 */
     if (act === 'update-proxy-save') { saveUpdateProxy(false); return; }
+    if (act === 'update-token-save') { saveUpdateToken(false); return; }
+    if (act === 'update-token-clear') { saveUpdateToken(true); return; }
     if (act === 'update-proxy-clear') { saveUpdateProxy(true); return; }
 
     if (act === 'channel-new') { openChannelEditor(null); return; }

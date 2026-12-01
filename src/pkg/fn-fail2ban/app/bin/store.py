@@ -54,6 +54,9 @@ DEFAULT_PREFS: dict = {
     # 更新专用代理：只作用于「查新版本」与「下载更新包」，空串 = 直连。
     # 放在 prefs 里而不是 jail 设置里：它属于面板自身的行为。
     "updateProxy": "",
+    # GitHub API token（可选）：匿名额度按出口 IP 每小时 60 次，共享出口常常
+    # 抢不到；带上 token 是 5000 次/小时、按 token 计。空串 = 匿名。
+    "updateToken": "",
 }
 
 # 每个偏好的合法取值：load / save 都过一遍，坏值回落默认，
@@ -84,6 +87,10 @@ def _clean_pref(key: str, value):
     if key == "updateProxy":
         # 代理地址是自由字符串，但必须是字符串且别长到把配置撑坏。
         return str(value or "").strip()[:2048]
+    if key == "updateToken":
+        # token 同样是自由字符串。去掉首尾空白：从剪贴板粘过来常带换行，
+        # 而请求头里带换行会直接报错。
+        return str(value or "").strip()[:512]
     return value if value is not None else default
 
 

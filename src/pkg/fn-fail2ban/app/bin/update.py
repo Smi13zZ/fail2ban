@@ -297,6 +297,75 @@ def get_proxy():
     return _PROXY["url"]
 
 
+# ------------------------------------------------------------- GitHub token ---
+# 匿名 API 额度按出口 IP 计，每小时 60 次；家用宽带是共享 IP，抢不到额度就会
+# 一直 403。带上 token 后是 5000 次/小时、按 token 计，且走的是完整的 JSON
+# 接口，不必退到 atom 那种摊平过的 HTML。
+# 空串表示不认证（保持原来的匿名行为）。
+_UPDATE_TOKEN = ""
+
+#: 最近一次 API 响应里的配额信息，{limit, remaining, reset}；没查到就是空。
+_RATE = {}
+
+
+def set_token(token):
+    """由服务启动时注入；传空串即回到匿名。"""
+    global _UPDATE_TOKEN
+    _UPDATE_TOKEN = str(token or "").strip()
+
+
+def get_token():
+    return _UPDATE_TOKEN
+
+
+def _auth_headers(url):
+    """只有 api.github.com 才带 token。
+
+    这一条是安全底线：token 绝不能跟着请求跑到代理、Release 下载地址或任何
+    第三方域名上去 —— 那些地方的属主不是 GitHub。
+    """
+    if not _UPDATE_TOKEN:
+        return {}
+    if not str(url or "").lower().startswith("https://api.github.com/"):
+        return {}
+    return {"Authorization": "Bearer " + _UPDATE_TOKEN}
+
+
+def _remember_rate(headers):
+    """把 x-ratelimit-* 记下来，供界面显示「额度剩余 N」。"""
+    if not headers:
+        return
+    try:
+        limit = headers.get("x-ratelimit-limit")
+        remaining = headers.get("x-ratelimit-remaining")
+        reset = headers.get("x-ratelimit-reset")
+    except AttributeError:
+        return
+    if limit is None and remaining is None:
+        return
+    try:
+        _RATE.clear()
+        if limit is not None:
+            _RATE["limit"] = int(limit)
+        if remaining is not None:
+            _RATE["remaining"] = int(remaining)
+        if reset is not None:
+            _RATE["reset"] = int(reset)
+    except (TypeError, ValueError):
+        pass
+
+
+def quota():
+    """当前配额快照；没查过返回 {}。
+
+    authenticated 表示这次请求带没带 token —— 界面上据此提示用户：
+    没配 token 时额度只有 60，配了是 5000。
+    """
+    out = dict(_RATE)
+    out["authenticated"] = bool(_UPDATE_TOKEN)
+    return out
+
+
 def _opener(url):
     """配了代理就返回带 ProxyHandler 的 opener，否则 None（保持默认行为）。
 
@@ -320,6 +389,7 @@ def _http_get(url, timeout, accept=None):
     headers = {"User-Agent": _user_agent()}
     if accept:
         headers["Accept"] = accept
+    headers.update(_auth_headers(url))
     req = urllib.request.Request(url, headers=headers)
     opener = _opener(url)
     try:
@@ -333,8 +403,13 @@ def _http_get(url, timeout, accept=None):
     except urllib.error.HTTPError as exc:
         code = int(getattr(exc, "code", 0) or 0)
         if code in (403, 429):
-            raise CheckError("rate_limited", "HTTP %d（GitHub 接口限流）" % code,
-                             "gh403")
+            # 403 有两种含义，说法要分开：没配 token 是匿名额度用完（按共享 IP
+            # 计，60/小时）；配了 token 大概率是 token 失效或额度耗尽。
+            if _UPDATE_TOKEN:
+                hint = "HTTP %d（GitHub 拒绝了带 token 的请求：token 可能失效或额度已用尽）" % code
+            else:
+                hint = "HTTP %d（GitHub 接口限流：匿名额度按出口 IP 计，每小时 60 次）" % code
+            raise CheckError("rate_limited", hint, "gh403")
         if code == 404:
             raise CheckError("not_found", "HTTP 404（仓库或发布不存在）", "gh404")
         raise CheckError("http", "HTTP %d" % code)
@@ -352,6 +427,7 @@ def _http_get(url, timeout, accept=None):
         raise CheckError("network", "网络错误：%s" % (exc,), net_code(exc))
     try:
         with resp:
+            _remember_rate(getattr(resp, "headers", None))
             body = resp.read()
     except (socket.timeout, TimeoutError):
         raise CheckError("timeout", "读取响应超时", "netTimeout")
@@ -679,6 +755,9 @@ def _lookup(current, repo, api, web, timeout, emit):
     out["html_url"] = rel.get("html_url") or ""
     out["url"] = out["html_url"]
     out["source"] = rel.get("source") or ""
+    # 配额快照：界面上据此提示「匿名 60/小时」还是「带 token 5000/小时」，
+    # 以及当前还剩多少。没走 API（纯 atom 回退）时这里是空 dict。
+    out["quota"] = quota()
     assets = rel.get("assets") or []
     if not assets:
         try:

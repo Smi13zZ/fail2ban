@@ -1012,7 +1012,9 @@ def h_prefs_put(handler, params, body):
     # 代理改了立刻生效，不必重启：填完地址马上去点「检查更新」
     # 就该走新代理，否则用户会以为没保存成功。
     try:
-        applied = update.set_proxy(prefs.get("updateProxy") or "")
+        applied = update.set_proxy(prefs.get("updateProxy") or "")
+        # token 同理：保存后立刻生效，用户不必重启面板
+        update.set_token(prefs.get("updateToken") or "")
         if applied != str(prefs.get("updateProxy") or "").strip():
             # 地址被收敛了（补了 http:// 或丢掉不支持的协议）：
             # 回写给前端，否则界面上的和实际生效的不一致。
@@ -2063,6 +2065,12 @@ def main() -> int:
     try:
         _proxy = str((notify.load_settings() or {}).get("update_proxy") or "")
         update.set_proxy(_proxy)
+        # 顺带把 GitHub token 装上：匿名额度按出口 IP 计（60/小时），
+        # 共享出口常常抢不到，带上 token 是 5000/小时。
+        try:
+            update.set_token((store.load_prefs() or {}).get("updateToken") or "")
+        except Exception:
+            pass
         installer.set_update_module(update)
     except Exception as _exc:  # noqa: BLE001 - 配个坏代理不能让面板起不来
         print("[%s] 代理初始化失败：%r" % (time.strftime("%F %T"), _exc), flush=True)
