@@ -2347,8 +2347,14 @@
     state.deliv.resetScroll = false;
     return {
       top: top,
-      page: window.scrollY || document.documentElement.scrollTop || 0
+      page: contentScroller() ? contentScroller().scrollTop : 0
     };
+  }
+
+  // 整页滚动发生在 .content 上（不是窗口本身），所以位置要从它读、
+  // 也要写回它。窗口滚动相关的 API 在这套布局里恒为 0。
+  function contentScroller() {
+    return document.querySelector('.content');
   }
 
   function restorePanelScroll(saved) {
@@ -2358,7 +2364,8 @@
     watchDeliveryFit();
     var box = $('#view .nlog');
     if (box && saved.top) box.scrollTop = saved.top;
-    if (saved.page) window.scrollTo(0, saved.page);
+    var sc = contentScroller();
+    if (saved.page && sc) sc.scrollTop = saved.page;
   }
 
   // 一次只展开一个分区，用顶部标签条切换。
@@ -3643,11 +3650,15 @@
 
     // 版本更新说明：可滚动、限高，长 changelog 不会把卡片撑成一屏多
     html += '<div class="sep"></div><div class="section-title">' + t('update.notes') + '</div>';
-    if (info && info.notes) {
+    /* 优先 notes_md：走发布订阅源兜底时，notes 是给推送用的摊平文本
+       （加粗、列表标记都被去掉了），拿它渲染等于丢了排版；
+       notes_md 保留了 Markdown 结构。走接口时没有 notes_md，回落 notes。 */
+    var notesText = (info && (info.notes_md || info.notes)) || '';
+    if (notesText) {
       /* 正文是 Markdown，交给 md.js 渲染成 HTML 再插入。渲染器先把整段转义
          再套标签，所以正文里的 <script> / javascript: 链接执行不了 ——
          这里绝不能写成 esc() 之后再用正则把标签换回来，那样等于自己开后门。 */
-      html += '<div class="relnotes md">' + renderNotes(info.notes) + '</div>';
+      html += '<div class="relnotes md">' + renderNotes(notesText) + '</div>';
     } else {
       html += '<div class="faint">' + t('update.notesEmpty') + '</div>';
     }
@@ -4500,7 +4511,8 @@
 
     // 页脚留白、卡片间距这些不好在脚本里一项项算，直接量页面实际溢出多少再收回来。
     // 只收不涨：本来就没溢出（桌面）时这一步碰都不碰，15 行保持原样。
-    var over = document.documentElement.scrollHeight - window.innerHeight;
+    var sc = contentScroller();
+    var over = sc ? sc.scrollHeight - sc.clientHeight : 0;
     if (over > 0) target = Math.max(120, target - over - 2);
 
     // 收完的高度多半落在某一行中间，露出半截记录比少露一条更难看。

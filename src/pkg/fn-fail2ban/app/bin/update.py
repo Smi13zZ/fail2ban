@@ -375,6 +375,44 @@ def _strip_html(raw):
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+def _html_to_markdown(raw):
+    """把订阅源里的 HTML 正文转回 Markdown，供面板渲染。
+
+    与 _strip_html 的分工：那个是给推送用的纯文本（通知里不渲染标记，
+    留着 ** 只会变成一堆符号）；面板是把正文当 Markdown 渲染的，
+    摊平后加粗、列表全丢，只剩裸文本 —— 实测就因为这样，
+    「只支持 http:// 与 https://，填成…」里的协议头被前端认成了链接。
+    """
+    text = _html.unescape(raw or "")
+    # 保留结构：标题、强调、列表、换行。
+    # 行内 <br> 用「两个空格 + 换行」表示 —— Markdown 里那是段内换行；
+    # 直接写裸换行会与段间距混在一起，列表项被拆成两个段落。
+    text = re.sub(r"[ \t]*<br\s*/?>[ \t]*\n?", "  \n", text, flags=re.I)
+    text = re.sub(r"<h([1-6])[^>]*>(.*?)</h\1>",
+                  lambda m: "\n" + "#" * int(m.group(1)) + " " + m.group(2).strip() + "\n",
+                  text, flags=re.I | re.S)
+    text = re.sub(r"<(strong|b)[^>]*>(.*?)</\1>", r"**\2**", text, flags=re.I | re.S)
+    text = re.sub(r"<(em|i)[^>]*>(.*?)</\1>", r"*\2*", text, flags=re.I | re.S)
+    text = re.sub(r"<code[^>]*>(.*?)</code>", r"`\1`", text, flags=re.I | re.S)
+    # 列表项：结束后只留一个换行，不要空行 —— Markdown 里空行会结束整个列表
+    text = re.sub(r"[ \t]*<li[^>]*>(.*?)</li>[ \t]*\n?", lambda m: "- " + m.group(1).strip() + "\n",
+                  text, flags=re.I | re.S)
+    # 列表容器自身不产生额外换行，否则会与项尾的换行叠加成空行
+    text = re.sub(r"</(ul|ol)>[ \t]*\n?", "", text, flags=re.I)
+    text = re.sub(r"<(ul|ol)[^>]*>[ \t]*\n?", "", text, flags=re.I)
+    text = re.sub(r"</(p|div|h[1-6]|tr|blockquote)>[ \t]*\n?", "\n\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = _html.unescape(text)
+    # 行内换行（原 <br>）在 Markdown 里靠两个空格续行，这里直接留换行即可
+    # 去掉行尾多余空白，但保留「两个空格 + 换行」这个段内换行标记
+    text = re.sub(r"(?<!  )[ \t]+\n", "\n", text)
+    # 段内换行标记「两个空格+换行」两侧若还有多余空行，收成一个
+    text = re.sub(r"  \n\n+", "  \n", text)
+    # 收掉真正的多空行；段内换行带两个前导空格，不会命中这里
+    text = re.sub(r"\n[ \t]*\n(?=[\s\S]*?\n[ \t]*\n)", "\n\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 def _attr(tag, name):
     match = re.search(r'\b%s\s*=\s*"([^"]*)"' % re.escape(name), tag or "")
     return _html.unescape(match.group(1)) if match else ""
@@ -447,6 +485,8 @@ def _release_from_atom(repo, web, timeout):
         "tag": tag,
         "name": _strip_html(title) or tag,
         "notes": _strip_html(content.group(1)) if content else "",
+        # 面板按 Markdown 渲染，给它保留结构的那一份；推送仍用上面摊平的 notes
+        "notes_md": _html_to_markdown(content.group(1)) if content else "",
         "published_at": updated.group(1) if updated else "",
         "html_url": url,
         "assets": [],
@@ -493,6 +533,7 @@ def _blank(current, repo):
         "has_update": False,
         "name": "",
         "notes": "",
+        "notes_md": "",
         "published_at": "",
         "url": "",
         "html_url": "",
@@ -632,6 +673,8 @@ def _lookup(current, repo, api, web, timeout, emit):
     out["latest"] = latest or tag
     out["name"] = rel.get("name") or tag
     out["notes"] = str(rel.get("notes") or "")[:NOTES_MAX]
+    # 面板优先用这一份（atom 路径才有），它是保留 Markdown 结构的正文
+    out["notes_md"] = str(rel.get("notes_md") or "")[:NOTES_MAX]
     out["published_at"] = rel.get("published_at") or ""
     out["html_url"] = rel.get("html_url") or ""
     out["url"] = out["html_url"]

@@ -371,7 +371,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 
 /* min-height:0 必不可少：flex 子项的默认 min-height:auto 会让它拒绝缩小到
    内容高度以下，于是 main 的长内容仍然把整个壳撑高。 */
-.content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* 滚动发生在这一层：整页级的新版本提示条与更新失败条是它的子元素，
+   所以会跟着内容一起滚走，而不是钉在上面常驻一行高度。 */
+.content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 .topbar {
   display: flex;
@@ -401,15 +411,16 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 
 /* 主区域不设宽度上限：宽度由 .app 的 flex 布局自然算出
    （视口 − 侧栏 − 左右内边距）。给 max-width 会让宽屏上内容缩成中间一窄条、
-   两侧留白，表格却还是那么宽，看起来像没铺满。 */
+   两侧留白，表格却还是那么宽，看起来像没铺满。
+
+   这里不再自己滚动（滚动交给 .content）。flex 也不能是 1：撑满可用高度会让
+   内容再矮也溢出，提示条下方凭空多出一段可以滚的空白。
+   flex: 0 0 auto 让 main 按内容取高，页面短时整页就不可滚。 */
 main {
   padding: 16px 18px 40px;
   width: 100%;
-  flex: 1;
+  flex: 0 0 auto;
   min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .view-head {
@@ -2413,7 +2424,15 @@ details.raw pre {
 .relnotes ul, .relnotes ol { margin: 0 0 8px; padding-left: 20px; }
 .relnotes li { margin: 2px 0; }
 .relnotes li > p { margin: 0; }
-.relnotes strong { color: var(--text); font-weight: 600; }
+/* 正文里的 <strong> 要用「颜色 + 笔画」两重手段强调。这台设备只有
+   Droid Sans Fallback 一个中文字体、没有粗体字形，600 是浏览器合成的描边，
+   12.5px 下几乎看不出差别 —— 加字重到 700 再补一点描边才看得出来。
+   描边走 em，跟随字号缩放，不写死像素。 */
+.relnotes strong {
+  color: var(--text);
+  font-weight: 700;
+  -webkit-text-stroke: .022em currentColor;
+}
 .relnotes a { color: var(--accent-bar); text-decoration: none; }
 .relnotes a:hover { text-decoration: underline; }
 .relnotes code {
@@ -3241,6 +3260,8 @@ html[data-density="compact"] .ttable td { padding-top: 6px; padding-bottom: 6px;
 .ttable.tstorage thead th,
 .ttable.tbackup thead th {
   position: sticky;
+  /* 粘在内层 .bscroll 这个滚动盒上（它自己不纵向滚动时不生效），
+     与外层 .content 的滚动互不干扰。 */
   top: 0;
   z-index: 1;
   height: 36px;
