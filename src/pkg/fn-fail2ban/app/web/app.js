@@ -3648,8 +3648,10 @@
       html += '<div class="update-error subtle">' + esc(t('update.noRollbackNotice')) + '</div>';
     }
 
-    // 版本更新说明：可滚动、限高，长 changelog 不会把卡片撑成一屏多
-    html += '<div class="sep"></div><div class="section-title">' + t('update.notes') + '</div>';
+    // 版本更新说明：可滚动、限高，长 changelog 不会把卡片撑成一屏多。
+    // 标题用卡片内的 h3（与「版本与更新」同一档），不再用大写的 .section-title：
+    // 那是页面里分组用的标签体，放在这里比卡片标题还轻，看着像两套排版。
+    html += '<div class="sep"></div><h3>' + esc(t('update.notes')) + '</h3>';
     /* 优先 notes_md：走发布订阅源兜底时，notes 是给推送用的摊平文本
        （加粗、列表标记都被去掉了），拿它渲染等于丢了排版；
        notes_md 保留了 Markdown 结构。走接口时没有 notes_md，回落 notes。 */
@@ -3715,6 +3717,7 @@
         esc(t('update.tokenClear')) + '</button>' : '') +
       '</div>' +
       '<div class="hint">' + esc(t('update.tokenHint')) + '</div>' +
+      '<div class="hint">' + esc(t('update.tokenHowto')) + '</div>' +
       quotaLine() +
       '</div>';
 

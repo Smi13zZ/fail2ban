@@ -204,8 +204,14 @@ def check_notes_and_log(src):
     if "renderNotes" not in src:
         fails.append("Release 正文没有走 Markdown 渲染（缺少 renderNotes）")
     # 定义存在但调用点被换回 esc() 同样等于没渲染，所以查调用点。
-    if "renderNotes(info.notes)" not in src:
+    # 不能只认 `renderNotes(info.notes)`：调用点现在传的是先挑过 notes_md 的
+    # 局部变量（走发布订阅源兜底时 notes 是被摊平的纯文本，直接用它渲染等于
+    # 丢排版）。这里认「有 renderNotes(...) 调用」，并额外确认正文确实来自
+    # notes_md 回退到 notes 的那一步。
+    if "renderNotes(" not in src:
         fails.append("更新页没有调用 renderNotes（正文退回纯转义）")
+    if "notes_md" not in src:
+        fails.append("正文没有优先取 notes_md（会丢掉发布说明的排版）")
     if html and "md.js" not in html:
         fails.append("index.html 没有引入 md.js")
     if not os.path.isfile(os.path.join(web, "md.js")):
@@ -443,24 +449,31 @@ def check_app_shell(css):
         if not re.search(r"min-height:\s*0", body):
             fails.append("%s 缺少 min-height: 0（会被内容顶高）" % '.app.ready')
 
-    # 3) 主栏 min-height:0
+    # 3) 主栏 min-height:0 —— 滚动容器是 .content 那层（新版提示条/失败条挂在它
+    #    里面，跟着内容滚走）。它既是 flex 子项又自己滚动，所以 min-height:0 与
+    #    overflow-y:auto 都必须落在 .content 上。
     main = re.findall(r"(?<![-\w.])\.content\s*\{([^}]*)\}", css)
     if not main:
         fails.append("找不到 %s 规则" % '.content')
-    elif not any(re.search(r"min-height:\s*0", b) for b in main):
-        fails.append("%s 缺少 min-height: 0（flex 子项默认 auto，内容仍会撑高壳）"
-                     % '.content')
+    else:
+        if not any(re.search(r"min-height:\s*0", b) for b in main):
+            fails.append("%s 缺少 min-height: 0（flex 子项默认 auto，内容仍会撑高壳）"
+                         % '.content')
+        if not any(re.search(r"overflow-y:\s*auto", b) for b in main):
+            fails.append("%s 没有 overflow-y: auto（长内容无处可滚，只能撑高文档）"
+                         % '.content')
 
-    # 4) 内容区承担滚动
+    # 4) main 本身不滚动也不吃满高度：撑满会让内容短时也溢出，提示条下方
+    #    凭空多出一段能滚的空白。它按内容取高，滚动交给上一层的 .content。
     content = re.findall(r"(?<![-\w.])main\s*\{([^}]*)\}", css)
     if not content:
         fails.append("找不到 %s 规则" % 'main')
     else:
-        if not any(re.search(r"overflow-y:\s*auto", b) for b in content):
-            fails.append("%s 没有 overflow-y: auto（长内容无处可滚，只能撑高文档）"
-                         % 'main')
-        if not any(re.search(r"min-height:\s*0", b) for b in content):
-            fails.append("%s 缺少 min-height: 0（长内容会顶高主栏）" % 'main')
+        body = " ".join(content)
+        if re.search(r"overflow-y:\s*auto", body):
+            fails.append("main 自己滚动了 —— 滚动应当只发生在 .content 那一层")
+        if not re.search(r"flex:\s*0\s+0\s+auto", body):
+            fails.append("main 少了 flex: 0 0 auto（撑满高度会让内容短时也溢出）")
 
     return fails
 
