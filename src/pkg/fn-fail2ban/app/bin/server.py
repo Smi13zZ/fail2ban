@@ -38,7 +38,7 @@ import store  # noqa: E402
 import update  # noqa: E402
 
 APP_NAME = os.environ.get("TRIM_APPNAME") or "fn-fail2ban"
-APP_VERSION = "26.11.75"
+APP_VERSION = "26.12.0"
 PORT = int(os.environ.get("TRIM_SERVICE_PORT") or os.environ.get("F2B_PORT") or 18752)
 BIND_ADDR = os.environ.get("F2B_BIND") or "0.0.0.0"
 READY_FILE = os.environ.get("F2B_READYFILE") or os.path.join(store.VAR_DIR, "server.ready")
@@ -2000,17 +2000,11 @@ def main() -> int:
         latest = str(info.get("latest") or "").strip()
         current = app_version()
         lang = notify.ui_lang()
-        title = notify.render_title("Fail2ban 面板有新版本", "Fail2ban panel update available",
-                                    lang)
-        text = notify.render_text(
-            ["当前版本：%s" % (current or "未知"),
-             "最新版本：%s" % (latest or "未知"),
-             "时间：%s" % time.strftime("%Y-%m-%d %H:%M:%S")],
-            ["Current version: %s" % (current or "unknown"),
-             "Latest version: %s" % (latest or "unknown"),
-             "Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S")],
-            lang,
-        )
+        # 固定四行：当前版本 / 最新版本 / 时间 / 更新说明。
+        # 与另外三款应用的推送排版一致，拼装由 notify.update_message 统一负责。
+        title, text = notify.update_message(
+            "Fail2ban", current or "", latest or "",
+            str(info.get("notes") or ""), lang)
         event = notify.record_event("update", title, text)
         notify.dispatch(event)
 
