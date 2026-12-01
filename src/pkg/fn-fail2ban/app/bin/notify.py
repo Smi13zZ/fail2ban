@@ -157,7 +157,7 @@ CHANNEL_TYPES = [
     _channel(
         "wecom_app", "企业微信应用消息", "WeCom app message",
         "通过自建应用推送，可直接发给指定成员。需在企业微信后台把运行 "
-        "fail2ban 的设备公网 IP 加入该应用的「企业可信 IP」，否则会返回 "
+        "Fail2ban 的设备公网 IP 加入该应用的「企业可信 IP」，否则会返回 "
         "errcode 60020。",
         "Pushes through a self-built app and can target specific members. Add "
         "this device's public IP to the app's trusted-IP list, otherwise the "
@@ -338,8 +338,8 @@ del _item, _f
 EVENT_TYPES = [
     {"key": "ban", "label": "新封禁 IP", "help": "有 IP 被封禁时推送"},
     {"key": "unban", "label": "解封 IP", "help": "封禁被解除时推送（较嘈杂）"},
-    {"key": "serviceDown", "label": "服务异常", "help": "fail2ban 失去响应时推送"},
-    {"key": "serviceRecover", "label": "服务恢复", "help": "fail2ban 恢复响应时推送"},
+    {"key": "serviceDown", "label": "服务异常", "help": "Fail2ban 失去响应时推送"},
+    {"key": "serviceRecover", "label": "服务恢复", "help": "Fail2ban 恢复响应时推送"},
     {"key": "update", "label": "面板新版本", "help": "发现面板自身有新版本时推送"},
 ]
 
@@ -1391,7 +1391,7 @@ def dispatch(event: dict, settings: dict | None = None) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 class Watcher(threading.Thread):
-    """定期检查 fail2ban 状态，发现新封禁或服务异常时产生事件。"""
+    """定期检查 Fail2ban 状态，发现新封禁或服务异常时产生事件。"""
 
     daemon = True
 
@@ -1482,17 +1482,17 @@ class Watcher(threading.Thread):
         if kind == "serviceRecover":
             title = render_title("Fail2ban 服务已恢复", "Fail2ban service recovered", lang)
             text = render_text(
-                ["fail2ban 已恢复响应，防护策略重新生效。",
+                ["Fail2ban 已恢复响应，防护策略重新生效。",
                  "时间：%s" % _stamp()],
-                ["fail2ban is responding again; the rules are back in effect.",
+                ["Fail2ban is responding again; the rules are back in effect.",
                  "Time: %s" % _stamp()],
                 lang)
             return record_event("serviceRecover", title, text)
         title = render_title("Fail2ban 服务异常", "Fail2ban service down", lang)
         text = render_text(
-            ["fail2ban 无响应，当前可能未在防护。请检查服务状态。",
+            ["Fail2ban 无响应，当前可能未在防护。请检查服务状态。",
              "时间：%s" % _stamp()],
-            ["fail2ban is not responding; the box may be unprotected right now.",
+            ["Fail2ban is not responding; the box may be unprotected right now.",
              "Time: %s" % _stamp()],
             lang)
         return record_event("serviceDown", title, text)
