@@ -3674,7 +3674,7 @@
     html += '<div class="sep"></div>' +
       '<div class="proxybox">' +
       '<div class="proxyhead">' + esc(t('update.proxyTitle')) + '</div>' +
-      '<div class="hint" style="margin:0 0 8px">' + esc(t('update.proxyDesc')) + '</div>' +
+      '<div class="hint">' + esc(t('update.proxyDesc')) + '</div>' +
       '<div class="row wrap" style="gap:8px;align-items:center">' +
       '<input class="input mono" type="text" id="upProxyInput" style="flex:1 1 220px"' +
       ' placeholder="' + esc(t('update.proxyPlaceholder')) + '"' +
@@ -3684,7 +3684,7 @@
       (proxyVal ? '<button class="btn sm" type="button" data-act="update-proxy-clear">' +
         esc(t('update.proxyClear')) + '</button>' : '') +
       '</div>' +
-      '<div class="hint" style="margin-top:8px">' + esc(t('update.proxyHint')) + '</div>' +
+      '<div class="hint">' + esc(t('update.proxyHint')) + '</div>' +
       '</div>';
 
     html += '</div>';
