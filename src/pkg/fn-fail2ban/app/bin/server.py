@@ -38,7 +38,41 @@ import store  # noqa: E402
 import update  # noqa: E402
 
 APP_NAME = os.environ.get("TRIM_APPNAME") or "fn-fail2ban"
-APP_VERSION = "26.12.4"
+
+
+def _read_manifest_version():
+    """读 manifest 里的版本号；都读不到返回空串。
+
+    候选路径按可信度排列：
+      1. /var/apps/<app>/manifest —— fnOS 已安装应用的登记点，升级后立刻反映新版本；
+      2. 源码树里的 ../../manifest（app/bin -> app -> 包根）—— 打包前与单元测试用。
+
+    在模块加载期求值，取代原先手写的 APP_VERSION 常量：版本号只有 manifest
+    一个来源，发布时不会再出现「改了一处忘了另一处」。
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    app_name = os.environ.get("TRIM_APPNAME") or "fn-fail2ban"
+    candidates = [
+        "/var/apps/" + app_name + "/manifest",
+        os.path.join(here, "..", "..", "manifest"),
+    ]
+    for candidate in candidates:
+        try:
+            with open(candidate, "r", encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    if line.startswith("version"):
+                        value = line.partition("=")[2].strip().strip('"')
+                        if value:
+                            return value
+        except OSError:
+            continue
+    return ""
+
+
+# 连 manifest 都读不到时的兜底（例如被单独拷出去跑单元测试）。
+# 正常安装与打包流程下不会生效 —— 上面的函数读出的才是权威版本。
+FALLBACK_VERSION = "26.12.5"
+APP_VERSION = _read_manifest_version() or FALLBACK_VERSION
 PORT = int(os.environ.get("TRIM_SERVICE_PORT") or os.environ.get("F2B_PORT") or 18752)
 BIND_ADDR = os.environ.get("F2B_BIND") or "0.0.0.0"
 READY_FILE = os.environ.get("F2B_READYFILE") or os.path.join(store.VAR_DIR, "server.ready")

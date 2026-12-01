@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""校验包内版本号与 manifest 一致。
+"""校验包内版本号只有 manifest 一个来源。
 
-Fail2ban 的版本号在两处维护：
-  * src/pkg/fn-fail2ban/manifest 的 version —— 打包与 Release 用它
-  * app/bin/server.py 的 APP_VERSION —— 面板运行时对外报告用它
-只改一处会出现「包名是新的、装上后自报还是旧的」，于是本机的「检查更新」
-永远认为自己是旧版本，用户看到反复提示同一个更新。
+历史背景：版本号原先在两处手工维护 —— manifest 的 version 与 server.py 的
+APP_VERSION 常量。发布时只改前者、忘了后者，CI 闸门会拦下；这类失败已经
+发生过两次（v26.11.75 / v26.12.4 首次提交），根因是靠"记得改"来保证一致性。
 
-这条闸门把它们绑在一起，漏改在打包前就会失败。
+现在 server.py 的 APP_VERSION 由 _read_manifest_version() 在加载期从 manifest
+推导，兜底常量 FALLBACK_VERSION 只用于连 manifest 都读不到的场景。于是本闸门
+不再比对两个字面量，而是确认这条推导链完整、且兜底值与 manifest 一致：
+
+  1. server.py 里有 _read_manifest_version()，且 APP_VERSION 由它推导；
+  2. 兜底常量 FALLBACK_VERSION 与 manifest 的 version 相同；
+  3. 实际执行这段推导，读出来的版本必须等于 manifest 的 version。
 """
+import io
 import re
 import sys
 from pathlib import Path
@@ -27,31 +32,61 @@ def manifest_version():
     return ""
 
 
-def server_version():
-    text = SERVER.read_text(encoding="utf-8")
-    m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, re.M)
-    return m.group(1) if m else ""
-
-
 def main():
-    mv, sv = manifest_version(), server_version()
+    mv = manifest_version()
+    src = SERVER.read_text(encoding="utf-8")
     problems = []
+
     if not mv:
         problems.append("manifest 里找不到 version")
-    if not sv:
-        problems.append("server.py 里找不到 APP_VERSION")
-    if mv and sv and mv != sv:
-        problems.append(
-            "版本号不一致：manifest=%s / server.py APP_VERSION=%s —— "
-            "两处必须同时改，否则包是新的、面板自报还是旧的" % (mv, sv))
 
-    print("manifest version : %s" % (mv or "(缺)"))
-    print("server APP_VERSION: %s" % (sv or "(缺)"))
-    # 变异自检：把其中一个改掉，必须能报出来
-    if mv and sv and mv == sv:
-        fake = (mv[:-1] + ("0" if mv[-1] != "0" else "1"))
-        if fake != mv:
-            print("自检：版本对不上时本脚本会报错（用 %s 比对 %s）" % (fake, mv))
+    has_reader = "def _read_manifest_version():" in src
+    derived = ("APP_VERSION = _read_manifest_version() or FALLBACK_VERSION" in src)
+    if not has_reader:
+        problems.append("server.py 缺少 _read_manifest_version()，版本号无法从 manifest 推导")
+    if not derived:
+        problems.append("server.py 的 APP_VERSION 没有由 _read_manifest_version() 推导")
+
+    m = re.search(r'^FALLBACK_VERSION\s*=\s*"([^"]+)"', src, re.M)
+    fallback = m.group(1) if m else ""
+    if not fallback:
+        problems.append("server.py 里找不到 FALLBACK_VERSION")
+    elif mv and fallback != mv:
+        problems.append(
+            "兜底版本号与 manifest 不一致：manifest=%s / FALLBACK_VERSION=%s" % (mv, fallback))
+
+    # 真正执行推导逻辑，确认读出来就是 manifest 的版本。
+    # 用 AST 精确取出该函数源码（正则会被文档字符串里的三引号截断）。
+    actual = ""
+    if has_reader:
+        import ast
+        import os
+        try:
+            tree = ast.parse(src)
+            node = next((n for n in tree.body
+                         if isinstance(n, ast.FunctionDef)
+                         and n.name == "_read_manifest_version"), None)
+            if node is None:
+                problems.append("AST 里找不到 _read_manifest_version")
+            else:
+                code = ast.get_source_segment(src, node)
+                wrapper = (
+                    "import os\n"
+                    "def _probe(__file__):\n"
+                    + "\n".join("    " + ln for ln in code.splitlines())
+                    + "\n    return _read_manifest_version()\n"
+                )
+                ns = {}
+                exec(compile(wrapper, "<probe>", "exec"), ns)
+                actual = ns["_probe"](str(SERVER))
+        except Exception as exc:  # noqa: BLE001
+            problems.append("执行推导函数失败：%r" % (exc,))
+    if actual and mv and actual != mv:
+        problems.append("推导出的版本 %s 与 manifest 的 %s 不一致" % (actual, mv))
+
+    print("manifest version    : %s" % (mv or "(缺)"))
+    print("FALLBACK_VERSION    : %s" % (fallback or "(缺)"))
+    print("推导得到的版本      : %s" % (actual or "(未取到)"))
     for p in problems:
         print("FAIL " + p)
     print("RESULT: %s" % ("PASS" if not problems else "FAIL"))
