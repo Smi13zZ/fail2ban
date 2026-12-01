@@ -57,6 +57,10 @@ DEFAULT_WECOM_API = "https://qyapi.weixin.qq.com"
 MAX_TEXT_BYTES = 1800
 MAX_TITLE_BYTES = 240
 
+#: Bark 的正文上限是 4096 字节，比企业微信（2048）宽松。它原先复用
+#: MAX_TEXT_BYTES，等于被最紧的那个渠道拖累，白白丢掉一半可用空间。
+BARK_TEXT_BYTES = 4096
+
 _LOCK = threading.Lock()
 #: 设置的读改写要串行：两个 PUT 交错会让后一个覆盖掉前一个的改动。
 _SETTINGS_LOCK = threading.Lock()
@@ -661,6 +665,9 @@ def clean_notes(notes, limit_lines=NOTES_MAX_LINES, limit_bytes=NOTES_MAX_BYTES,
     heading = str(drop_heading or "").strip()
     variants = {heading, "v" + heading, "V" + heading} if heading else set()
     version_like = re.compile(r"^[vV]?\d+(?:\.\d+){1,3}$")
+    # Release 正文首行通常是「软件名 + 版本号」（如 Fail2ban 26.12.6）。
+    # 只认纯版本号会漏掉它，那行就原样出现在「更新说明：」后面。
+    titled_like = re.compile(r"^\S+\s+[vV]?\d+(?:\.\d+){1,3}$")
     out = []
     for raw in text.split("\n"):
         line = raw.strip()
@@ -675,7 +682,8 @@ def clean_notes(notes, limit_lines=NOTES_MAX_LINES, limit_bytes=NOTES_MAX_BYTES,
         # 开头那行版本号：正文已经写了「最新版本」，再说一遍只是占掉一行
         # 手机屏幕。发布说明的标题行有时与 tag 不完全同形（多了 v、少了补丁
         # 位），所以既比对本条版本号，也认得「长得像版本号」的那一行。
-        if not out and (line in variants or version_like.match(line)):
+        if not out and (line in variants or version_like.match(line)
+                        or titled_like.match(line)):
             continue
         out.append(line)
         if len(out) >= limit_lines:
@@ -696,13 +704,13 @@ def update_message(app, current, latest, notes, lang="zh", when=""):
     when = when or time.strftime("%Y-%m-%d %H:%M:%S")
     detail = clean_notes(notes, drop_heading=latest)
     if lang == "en":
-        title = "New version available"
+        title = "%s has a new version" % app
         lines = ["Current version: %s" % (current or "unknown"),
                  "Latest version: %s" % (latest or "unknown"),
                  "Time: %s" % when,
                  "Release notes: %s" % (detail or "(none)")]
     else:
-        title = "有新版本"
+        title = "%s 有新版本" % app
         lines = ["当前版本：%s" % (current or "未知"),
                  "最新版本：%s" % (latest or "未知"),
                  "时间：%s" % when,
@@ -1098,7 +1106,9 @@ def _send_plain(kind: str, channel: dict, title: str, text: str,
             return False, "Bark 地址必须以 http:// 或 https:// 开头"
         status, detail = _contact(url, timeout, payload={
             "title": _clip(title, MAX_TITLE_BYTES),
-            "body": _clip(text, MAX_TEXT_BYTES),
+            # Bark 自己的正文上限是 4096 字节，比企业微信（2048）宽松，
+            # 单独放开，不让它跟着最紧的那个渠道一起被砍。
+            "body": _clip(text, BARK_TEXT_BYTES),
             "group": "Fail2ban",
         })
         return _judge(status, detail, "code", 200)
