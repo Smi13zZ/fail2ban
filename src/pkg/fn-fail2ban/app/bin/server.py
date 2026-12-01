@@ -71,7 +71,10 @@ def _read_manifest_version():
 
 # 连 manifest 都读不到时的兜底（例如被单独拷出去跑单元测试）。
 # 正常安装与打包流程下不会生效 —— 上面的函数读出的才是权威版本。
-FALLBACK_VERSION = "26.12.5"
+# 由打包流程写入（tools/make_package.py 的 stage()）。
+# 源码树里保持占位值：版本号只有 manifest 一个来源，这里的数字由打包时
+# 从 manifest 读出后替换，不需要也不应该手工维护。
+FALLBACK_VERSION = "0.0.0+source"
 APP_VERSION = _read_manifest_version() or FALLBACK_VERSION
 PORT = int(os.environ.get("TRIM_SERVICE_PORT") or os.environ.get("F2B_PORT") or 18752)
 BIND_ADDR = os.environ.get("F2B_BIND") or "0.0.0.0"

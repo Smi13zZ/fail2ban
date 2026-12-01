@@ -642,8 +642,11 @@ def render_text(zh_lines, en_lines, lang: str = "") -> str:
 # --------------------------------------------------------------------------
 #: 更新说明留在消息里的行数与字节上限。Release 正文动辄几十行，整段塞进手机
 #: 通知会被折叠成「点击展开」，读者反而看不到重点。
-NOTES_MAX_LINES = 12
-NOTES_MAX_BYTES = 600
+#: 字节数是硬约束：企业微信单条上限 2048 字节（一个汉字三字节），而正文还有
+#: 当前版本 / 最新版本 / 时间三行，说明留给自己的部分必须在 600 字节以内，
+#: 否则整条会被服务端截断——截断点通常在最后一行，也就是说明本身。
+NOTES_MAX_LINES = 8
+NOTES_MAX_BYTES = 520
 
 
 def clean_notes(notes, limit_lines=NOTES_MAX_LINES, limit_bytes=NOTES_MAX_BYTES,
@@ -685,20 +688,21 @@ def clean_notes(notes, limit_lines=NOTES_MAX_LINES, limit_bytes=NOTES_MAX_BYTES,
 def update_message(app, current, latest, notes, lang="zh", when=""):
     """版本更新通知的统一排版，返回 (title, body)。
 
-    固定四行：当前版本 / 最新版本 / 时间 / 更新说明。标题里不再带版本号 ——
-    两个版本号紧挨着出现在正文里，标题再写一遍只会被手机的通知横幅截断。
+    固定四行：当前版本 / 最新版本 / 时间 / 更新说明。
+    标题只写「有新版本」：软件名在通知的组/频道上已经有了，版本号在正文第一行
+    就是，标题再带一遍只会被手机横幅截断，看不到真正有用的内容。
     """
     lang = normalize_lang(lang)
     when = when or time.strftime("%Y-%m-%d %H:%M:%S")
     detail = clean_notes(notes, drop_heading=latest)
     if lang == "en":
-        title = "%s has a new version" % app
+        title = "New version available"
         lines = ["Current version: %s" % (current or "unknown"),
                  "Latest version: %s" % (latest or "unknown"),
                  "Time: %s" % when,
                  "Release notes: %s" % (detail or "(none)")]
     else:
-        title = "%s 有新版本" % app
+        title = "有新版本"
         lines = ["当前版本：%s" % (current or "未知"),
                  "最新版本：%s" % (latest or "未知"),
                  "时间：%s" % when,

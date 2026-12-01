@@ -20,6 +20,8 @@ Windows 上没有这个概念，从 Windows 打出来的包安装时报 10111。
 没有 fnpack 时脚本会明确报出来并回退到 --stage-only 的行为，不会假装成功。
 """
 import argparse
+import io
+import re
 import glob
 import os
 import shutil
@@ -68,11 +70,40 @@ def png_size(path):
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
+def inject_fallback_version(dest):
+    """把 manifest 的版本号写进打包副本里的 FALLBACK_VERSION。
+
+    版本号只在 manifest 维护一处：server.py 里的 FALLBACK_VERSION 是占位值
+    0.0.0+source，打包时用这里的真实版本替换。改的是 dest 里的副本，
+    源码树保持占位值，不会因为打包而变脏。
+    """
+    fields = manifest_fields()
+    version = (fields.get("version") or "").strip()
+    if not version:
+        raise SystemExit("manifest 里没有 version，无法注入 FALLBACK_VERSION")
+    path = os.path.join(dest, "app", "bin", "server.py")
+    if not os.path.isfile(path):
+        raise SystemExit("找不到 app/bin/server.py，无法注入 FALLBACK_VERSION")
+    with io.open(path, "r", encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    new_text, count = re.subn(
+        r'^FALLBACK_VERSION = "[^"]*"',
+        'FALLBACK_VERSION = "%s"' % version,
+        text, count=1, flags=re.M)
+    if count != 1:
+        raise SystemExit(
+            "server.py 里找不到 FALLBACK_VERSION（打包必须能注入版本号）")
+    with io.open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(new_text)
+    print("  注入 FALLBACK_VERSION = %s" % version)
+
+
 def stage(dest):
     """把源码树摆成 fnpack 需要的样子。"""
     if os.path.isdir(dest):
         shutil.rmtree(dest)
     shutil.copytree(G.PKG, dest)
+    inject_fallback_version(dest)
 
     # 1) 清掉不该出货的东西
     for dirpath, dirnames, filenames in os.walk(dest):

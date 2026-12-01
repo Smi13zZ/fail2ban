@@ -11,6 +11,9 @@ Why the build runs on the NAS:
 Usage:  python tools/build_fpk.py [--host fnos-test]
 """
 import argparse
+import shutil
+import io
+import re
 import os
 import subprocess
 import sys
@@ -44,6 +47,28 @@ def _skip(ti):
     if os.path.basename(norm).startswith("_"):
         return None
     return ti
+
+
+def inject_fallback_version(pkg_dir, version):
+    """把 manifest 的版本号写进（副本里的）server.py。
+
+    版本号只在 manifest 维护一处：源码里的 FALLBACK_VERSION 是占位值
+    0.0.0+source，打包时用真实版本替换。只作用于传入的副本目录。
+    """
+    if not version:
+        raise SystemExit("manifest 里没有 version，无法注入 FALLBACK_VERSION")
+    path = os.path.join(pkg_dir, "app", "bin", "server.py")
+    if not os.path.isfile(path):
+        raise SystemExit("找不到 app/bin/server.py，无法注入 FALLBACK_VERSION")
+    text = io.open(path, "r", encoding="utf-8", newline="").read()
+    # server.py 是 CRLF，正则不能锚定行尾（$ 在 \r 前不成立）
+    new, count = re.subn(r'^FALLBACK_VERSION = "[^"]*"',
+                         'FALLBACK_VERSION = "%s"' % version,
+                         text, count=1, flags=re.M)
+    if count != 1:
+        raise SystemExit("server.py 里找不到 FALLBACK_VERSION，无法注入版本号")
+    io.open(path, "w", encoding="utf-8", newline="").write(new)
+    print("  注入 FALLBACK_VERSION = %s" % version)
 
 
 def check_tree():
@@ -117,8 +142,19 @@ def main():
     os.makedirs(OUT, exist_ok=True)
 
     tar_local = os.path.join(tempfile.gettempdir(), "%s-src.tar.gz" % PKG_NAME)
-    with tarfile.open(tar_local, "w:gz") as tf:
-        tf.add(SRC, arcname=PKG_NAME, filter=_skip)
+    # 打包时把 manifest 的版本号写进包内 server.py 的 FALLBACK_VERSION。
+    # 版本号只在 manifest 维护一处；源码树里的占位值不会被改动 ——
+    # 做法是复制一份到临时目录、在副本上改、再对副本打 tar。
+    # （不能用 tarfile 的 filter 换内容：filter 返回的 TarInfo 只能改元数据。）
+    stage_root = tempfile.mkdtemp(prefix="fn-fail2ban-stage-")
+    try:
+        stage_src = os.path.join(stage_root, PKG_NAME)
+        shutil.copytree(SRC, stage_src)
+        inject_fallback_version(stage_src, version)
+        with tarfile.open(tar_local, "w:gz") as tf:
+            tf.add(stage_src, arcname=PKG_NAME, filter=_skip)
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
 
     remote_tar = "/tmp/%s-src.tar.gz" % PKG_NAME
     run(["scp", "-o", "BatchMode=yes", tar_local, "%s:%s" % (args.host, remote_tar)])
