@@ -233,6 +233,11 @@ def _describe(exc):
         return exc.reason, exc.message, exc.code
     if isinstance(exc, urllib.error.HTTPError):
         code = int(getattr(exc, "code", 0) or 0)
+        # 401 = token 无效/过期。必须当成「限流那一类」去处理：否则它会落进
+        # 通用 http 分支、丢掉具体原因，也走不到发布订阅源那条退路。
+        if code == 401:
+            return ("rate_limited",
+                    "HTTP 401（GitHub Token 无效或已过期）", "gh401")
         if code in (403, 429):
             return "rate_limited", "HTTP %d（GitHub 接口限流）" % code, "gh403"
         if code == 404:
@@ -426,6 +431,12 @@ def _http_get(url, timeout, accept=None):
         # 界面上「接口额度」那一整行直接消失 —— 看起来像功能没了。
         _remember_rate(getattr(exc, "headers", None), authed)
         code = int(getattr(exc, "code", 0) or 0)
+        # 401 = token 无效/过期。这里也要认：本函数自己就把 HTTPError 翻成
+        # CheckError，_describe() 里的 401 分支轮不到它 —— 漏了这处，
+        # 401 会落进最后的通用分支，界面只剩「HTTP 401」四个字。
+        if code == 401:
+            raise CheckError("rate_limited",
+                             "HTTP 401（GitHub Token 无效或已过期）", "gh401")
         if code in (403, 429):
             # 403 有两种含义，说法要分开：没配 token 是匿名额度用完（按共享 IP
             # 计，60/小时）；配了 token 大概率是 token 失效或额度耗尽。
