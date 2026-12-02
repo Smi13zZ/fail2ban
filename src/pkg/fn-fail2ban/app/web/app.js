@@ -3785,10 +3785,8 @@
     if (sub) sub.textContent = t('update.bannerSub');
     var detail = $('#upBannerDetail');
     if (detail) detail.textContent = t('update.bannerDetail');
-    // 横幅的「一键更新」：图标与文字各占一个 span。
-    // 这里只能改文字那个 span —— 直接写按钮的 textContent 会把图标抹掉。
-    var installIcon = $('#upBannerInstallIcon');
-    if (installIcon && !installIcon.firstChild) installIcon.innerHTML = DOWNLOAD_ICON;
+    // 横幅的「一键更新」只有一个文字 span（不再带图标：横幅本就窄，
+    // 图标会把文字挤到换行，而且这排里已经有「查看详情」这个动作）。
     var installLabel = $('#upBannerInstallLabel');
     if (installLabel) installLabel.textContent = t('update.install');
   }

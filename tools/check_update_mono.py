@@ -166,11 +166,14 @@ def check_install_icon():
         if 'class="ic"' not in seg:
             fails.append("更新卡的图标缺 .ic 容器（尺寸会塌）")
 
-    # 横幅：静态结构里要有图标占位与文字 span
-    if "upBannerInstallIcon" not in html:
-        fails.append("横幅「一键更新」缺图标占位")
+    # 横幅：静态结构里要有文字 span。
+    # 横幅那个「一键更新」不再带图标 —— 横幅本就窄，图标会把文字挤到换行，
+    # 这一排里也已经有「查看详情」这个动作。卡片里那个按钮仍然带图标
+    # （上面那条检查管着它），两者定位不同，不再要求横幅也有图标占位。
     if "upBannerInstallLabel" not in html:
-        fails.append("横幅「一键更新」缺文字 span（图标会被 textContent 抹掉）")
+        fails.append("横幅「一键更新」缺文字 span")
+    if "upBannerInstallIcon" in html:
+        fails.append("横幅「一键更新」又加回图标了（这一排不该带图标）")
 
     # 横幅重绘：不能再直接写按钮的 textContent
     if re.search(r"\$\('#upBannerInstall'\)\.textContent", app) or \
