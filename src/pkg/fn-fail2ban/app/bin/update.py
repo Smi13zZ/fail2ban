@@ -421,6 +421,10 @@ def _http_get(url, timeout, accept=None):
         else:
             resp = urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
+        # 403/429 的响应头里就带着额度（剩余 0、limit 60），这正是用户最需要
+        # 看到那行数字的时候。原先只在成功路径记额度，一被限流就再也记不到，
+        # 界面上「接口额度」那一整行直接消失 —— 看起来像功能没了。
+        _remember_rate(getattr(exc, "headers", None), authed)
         code = int(getattr(exc, "code", 0) or 0)
         if code in (403, 429):
             # 403 有两种含义，说法要分开：没配 token 是匿名额度用完（按共享 IP

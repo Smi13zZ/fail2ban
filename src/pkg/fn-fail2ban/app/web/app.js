@@ -3755,10 +3755,18 @@
   function quotaLine() {
     var info = updateInfo() || {};
     var q = info.quota || {};
-    if (!q || q.limit === undefined) return '';
+    if (!q || (q.limit === undefined && q.remaining === undefined)) {
+      // 没拿到额度数字也不能整行消失：这一行是「token 有没有生效」的唯一线索。
+      if (q && q.authenticated !== undefined) {
+        return '<div class="hint">' + esc(t('update.quotaUnknown', {
+          mode: q.authenticated ? t('update.quotaAuthed') : t('update.quotaAnon')
+        })) + '</div>';
+      }
+      return '';
+    }
     var text = t('update.quotaLine', {
       remaining: q.remaining === undefined ? '—' : q.remaining,
-      limit: q.limit,
+      limit: q.limit === undefined ? '—' : q.limit,
       mode: q.authenticated ? t('update.quotaAuthed') : t('update.quotaAnon')
     });
     return '<div class="hint">' + esc(text) + '</div>';
