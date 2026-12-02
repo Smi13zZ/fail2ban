@@ -3496,11 +3496,10 @@
 
   /* ------------------------------------------------------------- 更新 */
 
-  // 状态条只有「发现新版本」着色，其余走中性色；图标沿用更新语义
-  var VS_ICONS = {
-    idle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/><path d="M20.7 4.4v5h-5"/></svg>',
-    fresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.1 5.2 5.6.4-4.3 3.6 1.4 5.4-4.8-3-4.8 3 1.4-5.4-4.3-3.6 5.6-.4z"/></svg>'
-  };
+  /* 四角星：状态条与横幅共用同一份路径。原先横幅和状态条各画各的，
+     一边四角星一边五角星，同一个「发现新版本」在两处长得不一样。 */
+  var SPARK_PATH = '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>' +
+    '<path d="M18 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>';
 
   // 后端的 reason 是机器码（not_checked / no_release / rate_limited …），
   // 用本地模板翻成人话；认不出来的码再把 detail 原样显示，绝不把码直接甩给用户。
@@ -3547,18 +3546,17 @@
     return text;
   }
 
-  // 状态条图标：已最新用四角星，发现新版本用星芒，检查失败用感叹号。
+  // 状态条图标：已最新与发现新版本都用四角星（同一份路径），检查失败用感叹号。
   function updateStatusIcon(kind) {
     var open = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
       'stroke-linecap="round" stroke-linejoin="round">';
     if (kind === 'fresh') {
-      return open + '<path d="M12 3.5l2.1 5.2 5.6.4-4.3 3.6 1.4 5.4-4.8-3-4.8 3 1.4-5.4-4.3-3.6 5.6-.4z"/></svg>';
+      return open + SPARK_PATH + '</svg>';
     }
     if (kind === 'failed') {
       return open + '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v5"/><path d="M12 16.2v.01"/></svg>';
     }
-    return open + '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/>' +
-      '<path d="M18 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>';
+    return open + SPARK_PATH + '</svg>';
   }
 
 
@@ -3689,7 +3687,7 @@
     html += '<div class="sep"></div><dl class="kv">' +
       kv(t('update.repo'), '<span class="mono">' + esc((info && info.repo) || '—') + '</span>') +
       kv(t('update.checkedLabel'), info && info.checked_at
-        ? esc(t('update.checkedAt', { t: fmtTimeMin(Number(info.checked_at)) })) +
+        ? esc(fmtTimeMin(Number(info.checked_at))) +
           (info && info.cached ? ' · ' + esc(t('update.cachedHint')) : '')
         : esc(t('update.neverChecked'))) +
       kv(t('update.publishedAt'), esc(info && info.published_at
@@ -3755,6 +3753,12 @@
   function quotaLine() {
     var info = updateInfo() || {};
     var q = info.quota || {};
+    /* GitHub 回 401 时响应头里没有 x-ratelimit-*，额度必然是空的。
+       这是唯一能行动的一种：告诉用户去把 Token 重填一遍，而不是
+       「暂时读不到」（那句听着像等一会儿就好）。 */
+    if (q.auth_invalid) {
+      return '<div class="hint">' + esc(t('update.quotaAuthInvalid')) + '</div>';
+    }
     if (!q || (q.limit === undefined && q.remaining === undefined)) {
       // 没拿到额度数字也不能整行消失：这一行是「token 有没有生效」的唯一线索。
       if (q && q.authenticated !== undefined) {
@@ -3791,7 +3795,7 @@
   var upBannerDismissed = false;
 
   var UPBANNER_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
-    'stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.1 5.2 5.6.4-4.3 3.6 1.4 5.4-4.8-3-4.8 3 1.4-5.4-4.3-3.6 5.6-.4z"/></svg>';
+    'stroke-linecap="round" stroke-linejoin="round">' + SPARK_PATH + '</svg>';
   var UPBANNER_CLOSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" ' +
     'stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
@@ -4326,7 +4330,10 @@
       // token 变了，缓存的版本信息里的配额也该重算 —— 强制查一次
       return checkUpdate(true);
     }).catch(function (e) {
-      toast(String((e && e.message) || e), 'err');
+      /* 后端拒绝保存时会回一个语言中立的码；直接显示码用户看不懂，
+         显示中文又没法跟着界面语言走。按码翻译一次，认不出来才回落原文。 */
+      var msg = String((e && e.message) || e);
+      toast(msg === 'tokenInvalid' ? t('update.tokenInvalid') : msg, 'err');
     });
   }
 

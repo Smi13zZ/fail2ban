@@ -1008,13 +1008,31 @@ def h_prefs_get(handler, params, body):
 
 
 def h_prefs_put(handler, params, body):
-    prefs = store.save_prefs(body.get("prefs") or {})
+    incoming = body.get("prefs") or {}
+    # token 的校验要在 save_prefs 之前：那个调用会直接落盘，坏值一旦写进
+    # 配置，之后每次检查都会 401，而界面上只表现为「额度读不到」，
+    # 没人会想到是存进去的内容不对。
+    if "updateToken" in incoming:
+        try:
+            if not update.looks_like_token(incoming.get("updateToken") or ""):
+                raise ApiError("tokenInvalid", 400, code="tokenInvalid")
+        except ApiError:
+            raise
+        except Exception as _exc:  # noqa: BLE001
+            print("[%s] 校验更新 token 失败：%r" % (time.strftime("%F %T"), _exc),
+                  flush=True)
+    prefs = store.save_prefs(incoming)
     # 代理改了立刻生效，不必重启：填完地址马上去点「检查更新」
     # 就该走新代理，否则用户会以为没保存成功。
     try:
-        applied = update.set_proxy(prefs.get("updateProxy") or "")
-        # token 同理：保存后立刻生效，用户不必重启面板
-        update.set_token(prefs.get("updateToken") or "")
+        applied = update.set_proxy(prefs.get("updateProxy") or "")
+        # token 同理：保存后立刻生效，用户不必重启面板
+        try:
+            update.set_token(prefs.get("updateToken") or "")
+        except update.TokenFormatError:
+            # 上面已经挡过一次，这里是别的路径绕过时的兜底。
+            print("[%s] 更新 token 被拒绝：不是 GitHub Token"
+                  % time.strftime("%F %T"), flush=True)
         if applied != str(prefs.get("updateProxy") or "").strip():
             # 地址被收敛了（补了 http:// 或丢掉不支持的协议）：
             # 回写给前端，否则界面上的和实际生效的不一致。
@@ -2068,7 +2086,13 @@ def main() -> int:
         # 顺带把 GitHub token 装上：匿名额度按出口 IP 计（60/小时），
         # 共享出口常常抢不到，带上 token 是 5000/小时。
         try:
-            update.set_token((store.load_prefs() or {}).get("updateToken") or "")
+            update.set_token(
+                (store.load_prefs() or {}).get("updateToken") or "")
+        except update.TokenFormatError:
+            # 存量配置里可能是坏值（历史版本存进去的），当成匿名跑，
+            # 界面上那行会说明 token 无效。
+            print("[%s] 已保存的更新 token 不是 GitHub Token，按匿名运行"
+                  % time.strftime("%F %T"), flush=True)
         except Exception:
             pass
         installer.set_update_module(update)
