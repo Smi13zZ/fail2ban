@@ -309,9 +309,17 @@ _RATE = {}
 
 
 def set_token(token):
-    """由服务启动时注入；传空串即回到匿名。"""
+    """由服务启动时注入；传空串即回到匿名。
+
+    换 token 后把上一条额度记录清掉：那条是上一次请求（多半是匿名的）返回的，
+    留着会让界面在拿到新额度之前继续显示旧的 60/小时。
+    """
     global _UPDATE_TOKEN
     _UPDATE_TOKEN = str(token or "").strip()
+    _RATE.pop("limit", None)
+    _RATE.pop("remaining", None)
+    _RATE.pop("reset", None)
+    _RATE.pop("authenticated", None)
 
 
 def get_token():
@@ -331,8 +339,14 @@ def _auth_headers(url):
     return {"Authorization": "Bearer " + _UPDATE_TOKEN}
 
 
-def _remember_rate(headers):
-    """把 x-ratelimit-* 记下来，供界面显示「额度剩余 N」。"""
+def _remember_rate(headers, authenticated=None):
+    """把 x-ratelimit-* 记下来，供界面显示「额度剩余 N」。
+
+    authenticated 跟额度一起存：额度是「某一次请求」的返回，是否认证取决于那次
+    请求有没有带 token。原先 quota() 用「现在存没存 token」去标注上一次请求的
+    额度，两者不同源 —— 刚填上 token 但那次请求走了不占额度的发布订阅源时，
+    界面会显示「剩余 43 / 60（已认证）」：limit 还是匿名那一档的 60。
+    """
     if not headers:
         return
     try:
@@ -351,6 +365,8 @@ def _remember_rate(headers):
             _RATE["remaining"] = int(remaining)
         if reset is not None:
             _RATE["reset"] = int(reset)
+        if authenticated is not None:
+            _RATE["authenticated"] = bool(authenticated)
     except (TypeError, ValueError):
         pass
 
@@ -358,11 +374,12 @@ def _remember_rate(headers):
 def quota():
     """当前配额快照；没查过返回 {}。
 
-    authenticated 表示这次请求带没带 token —— 界面上据此提示用户：
-    没配 token 时额度只有 60，配了是 5000。
+    authenticated 是「产生这批额度的那次请求有没有带 token」，跟着额度一起记；
+    没有额度记录时才回落到当前是否配了 token。
     """
     out = dict(_RATE)
-    out["authenticated"] = bool(_UPDATE_TOKEN)
+    if "authenticated" not in out:
+        out["authenticated"] = bool(_UPDATE_TOKEN)
     return out
 
 
@@ -389,7 +406,10 @@ def _http_get(url, timeout, accept=None):
     headers = {"User-Agent": _user_agent()}
     if accept:
         headers["Accept"] = accept
-    headers.update(_auth_headers(url))
+    auth = _auth_headers(url)
+    headers.update(auth)
+    # 这次请求到底带没带 token，要跟着返回的额度一起记下来（见 _remember_rate）
+    authed = bool(auth)
     req = urllib.request.Request(url, headers=headers)
     opener = _opener(url)
     try:
@@ -427,7 +447,7 @@ def _http_get(url, timeout, accept=None):
         raise CheckError("network", "网络错误：%s" % (exc,), net_code(exc))
     try:
         with resp:
-            _remember_rate(getattr(resp, "headers", None))
+            _remember_rate(getattr(resp, "headers", None), authed)
             body = resp.read()
     except (socket.timeout, TimeoutError):
         raise CheckError("timeout", "读取响应超时", "netTimeout")
