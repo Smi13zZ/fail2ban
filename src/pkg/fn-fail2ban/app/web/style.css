@@ -1924,10 +1924,13 @@ details.raw pre {
   .stat { padding: 12px 14px; gap: 6px; }
   .stat .value { font-size: 20px; }
 
-  /* 键值清单改单列，读起来是「标签 / 值」两行一组 */
-  .kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; }
-  .kv dt { font-size: 12px; }
-  .kv dd { margin-bottom: 10px; }
+  /* 键值清单在手机上保持「左标签 / 右值」两列，只把标签列收窄。
+     原先这里改成单列、标签与值各占一行，仓库、上次检查、发布时间三组叠起来
+     是六行，比旁边其它面板（两列、92px）高出一大截，看着像排版散了。
+     值这一列本来就是短字符串（仓库名 / 时间），不需要独占一行。 */
+  .kv { grid-template-columns: 88px minmax(0, 1fr); gap: 8px 12px; }
+  .kv dt { font-size: 12.5px; }
+  .kv dd { margin-bottom: 0; }
 
   /* 手机端按钮整体抬一档：36→38、行内小按钮 30→32。
      抬太高会把卡片里的按钮顶得比标题还显眼，行距也会跟着拉开。 */

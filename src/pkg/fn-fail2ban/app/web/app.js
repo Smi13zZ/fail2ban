@@ -3678,14 +3678,19 @@
 
     // 卡片脚注：这句讲的是自动检查的节奏，属于整张卡的注解，
     // 不是上面某个字段的说明 —— 与「存储 / 通知」两张卡的脚注同一档。
+    // 放在键值清单之后、代理块之前：代理块自己有 border-top 当作分界，
+    // 脚注夹在两条线中间会拉出一段只放一行的空档。
     html += '<div class="card-note">' + esc(t('update.autoCheck')) + '</div>';
 
     /* 更新代理：设备直连 GitHub 不通时用。只作用于「查新版本」与「下载更新包」，
        不动封禁/通知那些请求 —— 用户配它是为了连 GitHub，不是让整个面板绕道。
-       输入框的值走 state.prefs.updateProxy，保存打到 /api/prefs。 */
+       输入框的值走 state.prefs.updateProxy，保存打到 /api/prefs。
+
+       `.proxybox` 自带 border-top，这里不再叠一条 `.sep`：两条线中间只有
+       sep 的 14px 与 proxybox 的 16px 外边距，手机上 30px 的空档里横着两道
+       几乎重合的细线，看着像画错了。留着 proxybox 那条就够。 */
     var proxyVal = String((state.prefs && state.prefs.updateProxy) || '');
-    html += '<div class="sep"></div>' +
-      '<div class="proxybox">' +
+    html += '<div class="proxybox">' +
       '<div class="proxyhead">' + esc(t('update.proxyTitle')) + '</div>' +
       '<div class="hint">' + esc(t('update.proxyDesc')) + '</div>' +
       '<div class="row wrap" style="gap:8px;align-items:center">' +
