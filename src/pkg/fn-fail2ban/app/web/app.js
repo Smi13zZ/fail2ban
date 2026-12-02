@@ -275,6 +275,16 @@
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(opts.body);
     }
+    /* 超时：默认不设（普通接口由浏览器自己决定），但升级收尾的探测必须设。
+       面板停服那段时间，TCP 连接可能既不返回也不立刻 RST，fetch 会一直挂着；
+       reloadWhenBack 靠 .catch 推进退避重试，挂住就等于永远不重试 ——
+       遮罩停在「已更新到 vX，正在刷新…」不再动，看着就是卡死。 */
+    var timeoutMs = Number(opts.timeout) || 0;
+    if (timeoutMs > 0 && typeof AbortController === 'function') {
+      var ctrl = new AbortController();
+      init.signal = ctrl.signal;
+      setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, timeoutMs);
+    }
     return fetch(API_BASE + 'api/' + path, init).then(function (res) {
       return res.text().then(function (text) {
         var data = null;
@@ -325,6 +335,16 @@
     var p = function (n) { return n < 10 ? '0' + n : '' + n; };
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
       p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+
+  /* 到分钟就够的场合（更新页的「上次检查」）：秒在这里只是噪音，
+     而且和同一张卡里「发布时间」那种纯日期写法放在一起显得不齐。 */
+  function fmtTimeMin(seconds) {
+    if (!seconds) return '—';
+    var d = new Date(seconds * 1000);
+    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
+      p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
   // 运行时长：后端给的是 {days, hours, minutes} 数值，按当前语言拼；
@@ -3669,7 +3689,7 @@
     html += '<div class="sep"></div><dl class="kv">' +
       kv(t('update.repo'), '<span class="mono">' + esc((info && info.repo) || '—') + '</span>') +
       kv(t('update.checkedLabel'), info && info.checked_at
-        ? esc(t('update.checkedAt', { t: fmtTime(Number(info.checked_at)) })) +
+        ? esc(t('update.checkedAt', { t: fmtTimeMin(Number(info.checked_at)) })) +
           (info && info.cached ? ' · ' + esc(t('update.cachedHint')) : '')
         : esc(t('update.neverChecked'))) +
       kv(t('update.publishedAt'), esc(info && info.published_at
@@ -4184,12 +4204,14 @@
   // 所以改成先探一次 meta（能答上来说明新进程已经在服务），拿不到就退避重试。
   function reloadWhenBack(attempt) {
     var n = Number(attempt) || 0;
-    api('meta').then(function () {
+    /* 每次探测给 3 秒上限：面板还在重启时连接可能一直挂着不返回，
+       没有上限就永远走不到下面的 catch，退避重试和「立即重新加载」都出不来。 */
+    api('meta', { timeout: 3000 }).then(function () {
       try { location.reload(); } catch (e) { /* ignore */ }
     }).catch(function () {
       // 等太久就把「立即重新加载」放出来：万一浏览器已经停在断网错误页上，
       // 自动重试是回不来的，用户至少有一个按钮可以自己再试一次。
-      if (n >= 10) {
+      if (n >= 4) {
         var btn = $("#upReload");
         if (btn) btn.hidden = false;
       }
