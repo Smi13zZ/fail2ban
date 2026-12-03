@@ -529,6 +529,32 @@ main {
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn svg { flex: 0 0 auto; }
 
+/* 按下时的即时反馈。
+   顶栏那两个按钮是文字按钮（没有图标可转），点下去到数据回来常常只有几十
+   毫秒，肉眼几乎看不出发生过什么。所以：
+     1) :active 立刻压一下（零延迟，纯 CSS，不依赖 JS）；
+     2) 请求期间挂 .refreshing，显示一个 12px 的转圈并锁住重复点击。
+   最短可见时长在 JS 里兜（见 refresh()），否则快的时候一帧就闪过去了。 */
+.btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
+.btn.refreshing {
+  background: var(--muted);
+  color: var(--text);
+}
+.btn.refreshing::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: f2b-spin .7s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn.refreshing::before { animation: none; }
+  .btn:active:not(:disabled) { transform: none; }
+}
+
 .btn.primary {
   background: var(--primary);
   border-color: var(--primary);

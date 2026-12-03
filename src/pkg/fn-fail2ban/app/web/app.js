@@ -870,7 +870,34 @@
     }
   }
 
-  function refresh() {
+  /* spinning=true 只有「用户点了顶栏刷新」才传。
+     别的地方（封禁后重载、切页、定时刷新）调 refresh() 是顺带重画，
+     那些时候让按钮转圈并锁住 600ms 只会碍事 —— 用户没点它，它却在动。 */
+  function refresh(spinning) {
+    /* 顶栏那个「刷新」是文字按钮，点下去到数据回来往往只有几十毫秒，
+       肉眼几乎看不出发生过什么。这里给它挂 .refreshing（显示小转圈 + 锁住
+       重复点击），并保证至少显示 SPIN_MIN 毫秒 —— 否则快的时候一帧就闪没了。
+       返回的 Promise 在动画结束后才 resolve，调用方照旧可以 then。 */
+    var btn = spinning ? $('#btnRefresh') : null;
+    var started = Date.now();
+    var SPIN_MIN = 600;
+    if (btn) {
+      if (btn.disabled) return Promise.resolve();
+      btn.disabled = true;
+      btn.classList.add('refreshing');
+    }
+    function release() {
+      if (!btn) return Promise.resolve();
+      var waited = Date.now() - started;
+      var left = Math.max(0, SPIN_MIN - waited);
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          btn.classList.remove('refreshing');
+          btn.disabled = false;
+          resolve();
+        }, left);
+      });
+    }
     // 顶栏那个服务徽标的数据源是 /api/service，每个页面都要取一次。
     // 这里之前是「tasks = [...]」直接赋值，switch 里一覆盖就丢了，
     // 于是直接停在某个页面时徽标永远停在「检测中…」。
@@ -933,7 +960,7 @@
       render();
       updateBadge();
       toast(localizeErr(err), 'err');
-    });
+    }).then(release, release);
   }
 
   // 徽章的结构固定成「圆点 + 文字」两层，只改这两层的内容与类名：
@@ -5351,7 +5378,7 @@
     }
 
     if (act === 'svc') { doService(trigger.dataset.svc, trigger); return; }
-    if (act === 'refresh') { refresh(); return; }
+    if (act === 'refresh') { refresh(true); return; }
     if (act === 'reload-config') { doService('reload', trigger); return; }
 
     if (act === 'fnk-save') { saveFnknock(trigger); return; }
@@ -6449,7 +6476,7 @@
     // 页面开着时每 30 分钟查一次新版本；visibilitychange 变可见且已过期时补查
     updateTimer = setInterval(onUpdateTick, 60000);
 
-    $('#btnRefresh').addEventListener('click', function () { refresh(); });
+    $('#btnRefresh').addEventListener('click', function () { refresh(true); });
     $('#btnReload').addEventListener('click', function (event) { doService('reload', event.currentTarget); });
     $('#btnTheme').addEventListener('click', function () {
       var order = ['auto', 'dark', 'light'];
