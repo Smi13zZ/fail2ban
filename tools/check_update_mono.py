@@ -66,6 +66,12 @@ def main():
             print("FAIL", item)
         return 1
 
+    extra = check_proxy_wiring()
+    if extra:
+        for item in extra:
+            print("FAIL", item)
+        return 1
+
     extra = check_icon_rounded()
     if extra:
         for item in extra:
@@ -409,6 +415,39 @@ def check_assets_removed():
     for key in ("update.notes", "update.repo", "update.checkedLabel"):
         if '"%s"' % key not in i18n:
             fails.append("i18n.js 缺少 %s（删除安装包区块时误删了别的内容）" % key)
+
+    return fails
+
+
+def check_proxy_wiring():
+    """更新代理与 Token 必须从 prefs.json 读，不能从 notifications.json 读。
+
+    这两份配置是分开的两个文件：代理和 token 存在 prefs.json 的 updateProxy /
+    updateToken 里，notifications.json 只放通知渠道。启动时从 notify 那边取，
+    拿到的是永远的空串 —— 保存后当场能用（那条路径走 prefs），一旦重启就静默
+    退回直连，用户以为「代理没生效」，日志里也一个字都不说。
+    """
+    fails = []
+    server_p = os.path.join(REPO, "src", "pkg", "fn-fail2ban", "app", "bin",
+                            "server.py")
+    src = io.open(server_p, encoding="utf-8", errors="replace").read()
+
+    # 启动路径：代理与 token 都必须是 store.load_prefs()（prefs.json）
+    if re.search(r'notify\.load_settings\(\)[^\n]*get\(\s*["\']update_proxy', src):
+        fails.append("启动时从 notify.load_settings() 读 update_proxy —— "
+                     "notifications.json 里没有这个键，重启后代理会静默失效")
+    if re.search(r'notify\.load_settings\(\)[^\n]*get\(\s*["\']updateToken', src):
+        fails.append("启动时从 notify.load_settings() 读 updateToken —— 同上")
+
+    # 必须至少有一次「从 prefs 读代理并装到 update 模块上」
+    if not re.search(r'load_prefs\(\)[^\n]*get\(\s*["\']updateProxy', src):
+        fails.append("启动时没有从 store.load_prefs() 读 updateProxy，"
+                     "代理在重启后会丢失")
+
+    # 保存路径也必须用 prefs 的键名，两边键名不一致等于写进另一个文件
+    if re.search(r'prefs\.get\(\s*["\']update_proxy', src):
+        fails.append("保存路径用了 update_proxy（下划线）—— prefs.json 里的键是 "
+                     "updateProxy，写进去也不会被读回来")
 
     return fails
 

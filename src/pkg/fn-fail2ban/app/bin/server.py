@@ -2081,8 +2081,9 @@ def main() -> int:
     # 2) 把 update 模块交给 installer，让「下载安装包」与「查版本」
     #    走同一条出网路径，否则会出现「能查到新版本但下载一直超时」。
     try:
-        _proxy = str((notify.load_settings() or {}).get("update_proxy") or "")
-        update.set_proxy(_proxy)
+        # 代理存在 prefs.json 里（键名 updateProxy），不是 notifications.json ——
+        # 从 notify 那边读会永远拿到空串，重启后代理静默失效、退回直连。
+        update.set_proxy((store.load_prefs() or {}).get("updateProxy") or "")
         # 顺带把 GitHub token 装上：匿名额度按出口 IP 计（60/小时），
         # 共享出口常常抢不到，带上 token 是 5000/小时。
         try:
