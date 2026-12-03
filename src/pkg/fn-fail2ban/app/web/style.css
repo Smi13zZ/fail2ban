@@ -1373,6 +1373,44 @@ td .cell-actions .btn.danger:hover {
 
 /* ---------------------------------------------------------- 折叠原文 --- */
 
+/* 监控文件清单：一行放几十条路径没有可读性，折起来按需展开。
+   展开后的路径列表按行排（不是「、」拼成一段），长路径靠 break-all 换行，
+   与 .kv dd 的既定做法一致。 */
+details.monitor-files {
+  display: inline-block;
+  margin-left: 8px;
+  vertical-align: baseline;
+}
+details.monitor-files summary {
+  cursor: pointer;
+  color: var(--dim);
+  font-size: 12.5px;
+}
+details.monitor-files summary:hover { color: var(--text); }
+/* 展开后不再贴着文字排：单独占一行，宽度撑满标签列。 */
+details.monitor-files[open] {
+  display: block;
+  margin: 6px 0 0;
+}
+.monitor-filelist {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+.monitor-filelist li {
+  padding: 3px 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-all;
+  color: var(--dim);
+}
+.monitor-filelist li + li { border-top: 1px solid var(--border-soft); }
+
 details.raw { margin-top: 12px; }
 details.raw summary {
   cursor: pointer;

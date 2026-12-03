@@ -32,6 +32,7 @@ import filter_templates  # noqa: E402
 import fnknock  # noqa: E402
 import installer  # noqa: E402
 import jailconf  # noqa: E402
+import logwatch  # noqa: E402
 import notify  # noqa: E402
 import storage  # noqa: E402
 import store  # noqa: E402
@@ -489,6 +490,15 @@ def h_jail_get(handler, params, body):
     bans = banlog.collect() if active else {}
     item = _jail_view(name, merged, managed, preset, active, with_status=True,
                       plain=plain, bans=bans)
+    # 监控文件改用精确列表：``status`` 输出里的 File list 是空格拼成的一行，
+    # 路径里一旦带空格就拆不回来（会被算成两条不存在的路径），「监控文件」的
+    # 条数也跟着错。这里只有单个 Jail 详情会走到，多一次 fail2ban-client 调用
+    # 换来准确路径，值得。取不到时保留 status 里那份，界面不会空掉。
+    status = item.get("status")
+    if isinstance(status, dict) and status.get("ok"):
+        precise = f2b.jail_logpaths(name)
+        if precise is not None:
+            status["fileList"] = precise
     item["raw"] = override = managed.get(name, {})
     return item
 
@@ -725,11 +735,14 @@ def _interpolate_logpath(raw: str, jail: str, merged: dict) -> str:
     return result
 
 
-def _expand_logpath(candidate: str) -> tuple[list[str], list[str]]:
+def _expand_logpath(candidate: str, check_size: bool = True) -> tuple[list[str], list[str]]:
     """展开单个 logpath，返回 (可读文件, 不存在的路径)。
 
     安全校验**先做**、存在性判断后做：路径不在白名单里时直接拒绝，不能因为
     「文件恰好不存在」就放过 —— 那会让校验形同虚设。
+
+    ``check_size=False`` 只用于「清单对齐」：那一步只关心有哪些文件，
+    不读内容，不该因为某个文件偏大就整条路径都放弃。
     """
     if not candidate:
         return [], []
@@ -774,7 +787,7 @@ def _expand_logpath(candidate: str) -> tuple[list[str], list[str]]:
         except OSError:
             missing.append(path)
             continue
-        if size > LOG_MAX_BYTES:
+        if check_size and size > LOG_MAX_BYTES:
             raise ApiError(
                 f"日志文件过大（{path}，{size // (1024 * 1024)}MB），超过 "
                 f"{LOG_MAX_BYTES // (1024 * 1024)}MB 上限", 400)
@@ -831,6 +844,28 @@ def _tail_lines(path: str, limit: int) -> list[str]:
     return lines[-limit:]
 
 
+def _resolve_jail_logpaths(name: str, raw_logpath: str, merged: dict,
+                          check_size: bool = True) -> tuple[list[str], list[str]]:
+    """把 logpath 解析成真实文件列表，返回 (存在的文件, 缺失的路径)。
+
+    先把 %(name)s 还原成真实路径，再按空格/逗号拆成多个文件；有的变量本身
+    就展开成多条路径（例如 suhosin_log），所以顺序不能反。
+    """
+    resolved = _interpolate_logpath(raw_logpath, name, merged)
+    candidates = _split_logpaths(resolved)
+    files: list[str] = []
+    missing: list[str] = []
+    for candidate in candidates:
+        found, absent = _expand_logpath(candidate, check_size=check_size)
+        for path in found:
+            if path not in files:
+                files.append(path)
+        for path in absent:
+            if path not in missing:
+                missing.append(path)
+    return files, missing
+
+
 def h_jail_log(handler, params, body):
     """GET /api/jails/<name>/log?lines=200 —— 读该 Jail 的 logpath 尾部。
 
@@ -853,23 +888,9 @@ def h_jail_log(handler, params, body):
     raw_logpath = values.get("logpath")
     if not str(raw_logpath or "").strip():
         raise ApiError(f"Jail “{name}” 没有配置 logpath，无法查看日志", 400)
-    # 先把 %(name)s 还原成真实路径，再按空格/逗号拆成多个文件；
-    # 有的变量本身就展开成多条路径（例如 suhosin_log），所以顺序不能反。
-    resolved = _interpolate_logpath(raw_logpath, name, merged)
-    candidates = _split_logpaths(resolved)
-    if not candidates:
+    files, missing = _resolve_jail_logpaths(name, raw_logpath, merged)
+    if not files and not missing:
         raise ApiError(f"Jail “{name}” 的 logpath 插值后为空，无法查看日志", 400)
-
-    files: list[str] = []
-    missing: list[str] = []
-    for candidate in candidates:
-        found, absent = _expand_logpath(candidate)
-        for path in found:
-            if path not in files:
-                files.append(path)
-        for path in absent:
-            if path not in missing:
-                missing.append(path)
     if not files:
         raise ApiError(f"Jail “{name}” 配置的日志文件都不存在：" + "、".join(missing), 404)
     if len(files) > LOG_MAX_FILES:
@@ -2046,6 +2067,16 @@ def main() -> int:
 
     scheduler = backup.Scheduler()
     scheduler.start()
+
+    # 监控文件清单对齐。fail2ban 只在读到配置的那一刻把 logpath 的通配符展开成
+    # 具体文件名，之后不再看目录：日志按天切、或进程重启再切一个的场合，
+    # 零点之后就是「新文件没人读、已删文件还挂在列表里」。
+    # 这里按固定间隔只动运行期状态（addlogpath / dellogpath），不写配置文件。
+    logwatch.start(
+        lambda jail, raw, merged: _resolve_jail_logpaths(
+            jail, raw, merged, check_size=False)[0],
+        log=lambda msg: print("[%s] %s" % (time.strftime("%F %T"), msg), flush=True),
+    )
 
     # 启动后清理一次历史遗留（安装包缓存、半截下载、超过保留份数的备份），
     # 放在新进程启动时做而不是下载完成时：升级会替换面板进程，旧进程里删文件

@@ -81,6 +81,12 @@ def build_gates(node, quick):
         # 回滚包查找 / attempt 递增 / busy 判定真跑一遍。这些都不在语法检查的
         # 覆盖范围内，而任何一条错都会让升级失败时没有任何反馈。
         Gate("一键升级后端验收", [PY, os.path.join(TOOLS, "test_update_flow.py")]),
+        # 监控文件清单对齐：fail2ban 只展开一次通配符，之后不再看目录。
+        # 这段逻辑全是「按集合做差再增删」，写错了不报错、只会静默少监控一个文件，
+        # 所以连带变异测试一起跑（确认用例真能抓到回退）。
+        Gate("监控文件对齐", [PY, os.path.join(TOOLS, "test_logwatch.py")]),
+        Gate("监控文件对齐自测（变异样本）",
+             [PY, os.path.join(TOOLS, "test_logwatch_mutants.py")]),
         Gate("备份恢复回归", [PY, os.path.join(TOOLS, "test_backup_restore.py")]),
     ]
     if quick:

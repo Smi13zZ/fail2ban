@@ -178,10 +178,11 @@ def _parse_status(output: str) -> dict:
             except ValueError:
                 result[key] = 0
         elif key in ("bannedIps", "fileList"):
-            # 封禁 IP 用空格分隔（fail2ban status 输出），文件列表用逗号分隔：
-            # 只按逗号切会把一整串 IP 当成一个条目，解封时也会把整串当参数发过去。
-            pattern = r"[\s,]+" if key == "bannedIps" else ","
-            result[key] = [item.strip() for item in re.split(pattern, value) if item.strip()] if value else []
+            # 两者都是空格分隔：封禁 IP 是 `Banned IP list: 1.2.3.4 5.6.7.8`，
+            # 文件列表是 `File list: /a.log /b.log`。之前只按逗号切文件列表，
+            # 几十条路径被当成一条，界面上「监控文件」恒为 1 项、整串挤在一行里。
+            # 带空格的路径在这里无法还原，需要精确路径时走 jail_logpaths()。
+            result[key] = [item.strip() for item in re.split(r"[\s,]+", value) if item.strip()] if value else []
         else:
             result[key] = value
     return result
@@ -211,6 +212,57 @@ def jail_status(name: str) -> dict:
     data.setdefault("bannedIps", [])
     data.setdefault("fileList", [])
     return data
+
+
+def jail_logpaths(name: str) -> list[str] | None:
+    """读该 Jail 当前实际在监控的文件列表。
+
+    不用 ``status`` 输出里的 ``File list``：那是空格拼成的一行，路径里一旦带空格
+    就拆不回来，而且它只是给人看的摘要。``get <jail> logpath`` 是「一行一个」，
+    能原样还原成列表。
+
+    读不到（Jail 没在跑、fail2ban 没装）返回 ``None``，与「监控零个文件」区分开：
+    调用方据此判断「不知道」，而不是「本来就没有」。
+    """
+    try:
+        output = client("get", name, "logpath", timeout=20)
+    except Fail2banError:
+        return None
+    paths: list[str] = []
+    for raw in output.splitlines():
+        line = raw.strip()
+        # 输出形如：
+        #   Current monitored log file(s):
+        #   |- /a.log
+        #   `- /b.log
+        if not line.startswith(("|-", "`-")):
+            continue
+        path = line[2:].strip()
+        if path and path not in paths:
+            paths.append(path)
+    return paths
+
+
+def add_log_path(name: str, path: str) -> tuple[bool, str]:
+    """让运行中的 Jail 追加监控一个文件。返回 (是否成功, 失败原因)。
+
+    文件不存在时 fail2ban 会直接报错（ENOENT），这里把原因原样带回去 ——
+    静默失败会让「清单对不齐」变成一个查不出来的状态。
+    """
+    try:
+        client("set", name, "addlogpath", path, timeout=20)
+        return True, ""
+    except Fail2banError as exc:
+        return False, str(exc)
+
+
+def del_log_path(name: str, path: str) -> tuple[bool, str]:
+    """让运行中的 Jail 停止监控一个文件。返回 (是否成功, 失败原因)。"""
+    try:
+        client("set", name, "dellogpath", path, timeout=20)
+        return True, ""
+    except Fail2banError as exc:
+        return False, str(exc)
 
 
 # ---------------------------------------------------------------------------

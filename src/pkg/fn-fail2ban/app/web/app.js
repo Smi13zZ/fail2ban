@@ -1597,6 +1597,23 @@
     return map;
   }
 
+  /* 监控文件：先给条数，再折起来放路径清单。
+     原先直接把整个列表用「、」拼成一行，日志按天切的场合有几十个文件 ——
+     一屏全是路径，而用户真正想知道的「有没有在监控」反而看不出来。 */
+  function monitorFilesHtml(files) {
+    var list = files || [];
+    if (!list.length) return '<span class="mono">—</span>';
+    var shown = list.slice(0, 30).map(function (path) {
+      return '<li class="mono">' + esc(path) + '</li>';
+    }).join('');
+    var more = list.length > 30
+      ? '<li class="hint">' + t('ban.monitorFilesMore', { n: list.length - 30 }) + '</li>'
+      : '';
+    return '<span class="badge">' + t('unit.count', { n: list.length }) + '</span>' +
+      '<details class="monitor-files"><summary>' + t('ban.monitorFilesShow') + '</summary>' +
+      '<ul class="monitor-filelist">' + shown + more + '</ul></details>';
+  }
+
   // 单 Jail 的封禁列表与监控信息
   function renderBanList(status) {
     var st = status || state.bans.status;
@@ -1653,7 +1670,7 @@
       kv(t('ban.currentFailed'), t('unit.times', { n: String(st.currentlyFailed || 0) })) +
       kv(t('ban.totalFailed'), t('unit.times', { n: String(st.totalFailed || 0) })) +
       kv(t('ban.totalBanned'), t('unit.times', { n: String(st.totalBanned || 0) })) +
-      kv(t('ban.monitorFiles'), '<span class="mono">' + esc(files.join(t('common.dunhao')) || '—') + '</span>') +
+      kv(t('ban.monitorFiles'), monitorFilesHtml(files)) +
       '</dl></div>';
     return html;
   }
