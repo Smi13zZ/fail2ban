@@ -898,6 +898,8 @@
         }, left);
       });
     }
+    /* 注：按钮从 .btn.sm 换成 .icon-btn 之后，.refreshing 的样式也跟着换了
+       实现（图标自身旋转，class 名不变），这里不需要改逻辑。 */
     // 顶栏那个服务徽标的数据源是 /api/service，每个页面都要取一次。
     // 这里之前是「tasks = [...]」直接赋值，switch 里一覆盖就丢了，
     // 于是直接停在某个页面时徽标永远停在「检测中…」。
@@ -6476,7 +6478,13 @@
     // 页面开着时每 30 分钟查一次新版本；visibilitychange 变可见且已过期时补查
     updateTimer = setInterval(onUpdateTick, 60000);
 
-    $('#btnRefresh').addEventListener('click', function () { refresh(true); });
+    /* 顶栏刷新做成和另外三个面板一样的图标按钮：图标本身要在页面就绪后注入，
+     index.html 里只留一个空的 span 当容器。 */
+  var refreshIconBox = $('#btnRefreshIcon');
+  if (refreshIconBox && !refreshIconBox.firstChild) {
+    refreshIconBox.innerHTML = REFRESH_ICON;
+  }
+  $('#btnRefresh').addEventListener('click', function () { refresh(true); });
     $('#btnReload').addEventListener('click', function (event) { doService('reload', event.currentTarget); });
     $('#btnTheme').addEventListener('click', function () {
       var order = ['auto', 'dark', 'light'];
@@ -6539,6 +6547,19 @@
       if (!key) continue;
       var text = t(key);
       if (text && text !== key) node.textContent = text;
+    }
+    /* 纯图标按钮没有文字可填，文案挂在 title / aria-label 上。
+       顶栏那个刷新就是这种 —— 不单独回填，切语言后提示会一直停在中文。 */
+    var titled = document.querySelectorAll('[data-i18n-title]');
+    for (var j = 0; j < titled.length; j += 1) {
+      var tNode = titled[j];
+      var tKey = tNode.getAttribute('data-i18n-title');
+      if (!tKey) continue;
+      var tText = t(tKey);
+      if (tText && tText !== tKey) {
+        tNode.setAttribute('title', tText);
+        tNode.setAttribute('aria-label', tText);
+      }
     }
   }
 

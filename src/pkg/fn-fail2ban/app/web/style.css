@@ -529,30 +529,30 @@ main {
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn svg { flex: 0 0 auto; }
 
-/* 按下时的即时反馈。
-   顶栏那两个按钮是文字按钮（没有图标可转），点下去到数据回来常常只有几十
-   毫秒，肉眼几乎看不出发生过什么。所以：
-     1) :active 立刻压一下（零延迟，纯 CSS，不依赖 JS）；
-     2) 请求期间挂 .refreshing，显示一个 12px 的转圈并锁住重复点击。
-   最短可见时长在 JS 里兜（见 refresh()），否则快的时候一帧就闪过去了。 */
+/* 按下时的即时反馈（所有按钮通用，零延迟、不依赖 JS 状态） */
 .btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
-.btn.refreshing {
+
+/* 顶栏刷新按钮：与另外三个面板一致的图标按钮。
+   点下去到数据回来常常只有几十毫秒，光让图标转一圈人还没看见就停了，
+   所以这里两层一起上：
+     1) 按下瞬间变色 + 图标轻微缩一下（:active）；
+     2) 请求期间图标持续旋转，最少转满一段时间才停（最短时长在 JS 里兜）。
+   旋转方向必须是逆时针：图标本身是两条弧 + 两个箭头，箭头指向逆时针，
+   顺时针转会和箭头拧着来。 */
+.icon-btn.refreshing {
   background: var(--muted);
+  border-color: color-mix(in srgb, var(--text) 22%, var(--border));
   color: var(--text);
 }
-.btn.refreshing::before {
-  content: "";
-  width: 12px;
-  height: 12px;
-  flex: 0 0 12px;
-  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-top-color: currentColor;
-  border-radius: 50%;
-  animation: f2b-spin .7s linear infinite;
+.icon-btn.refreshing > span {
+  animation: f2b-refresh-spin .7s linear infinite;
+  display: inline-flex;
 }
+@keyframes f2b-refresh-spin { to { transform: rotate(-360deg); } }
+.icon-btn:active > span { transform: scale(.86); }
 @media (prefers-reduced-motion: reduce) {
-  .btn.refreshing::before { animation: none; }
-  .btn:active:not(:disabled) { transform: none; }
+  .icon-btn.refreshing > span { animation: none; }
+  .icon-btn:active > span { transform: none; }
 }
 
 .btn.primary {
@@ -1499,7 +1499,7 @@ details.raw pre {
   border-radius: 50%;
   animation: f2b-spin .7s linear infinite;
 }
-@keyframes f2b-spin { to { transform: rotate(360deg); } }
+@keyframes f2b-spin { to { transform: rotate(-360deg); } }
 
 /* ---------------------------------------------------------- 运行日志 --- */
 
