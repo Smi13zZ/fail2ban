@@ -164,7 +164,7 @@ def main():
         "set -e; rm -rf {wd}; mkdir -p {wd}; tar -xzf {tar} -C {wd}; cd {wd}/{app}; "
         "find . -type d -exec chmod 755 {{}} \\;; "
         "find . -type f -exec chmod 644 {{}} \\;; "
-        "chmod 755 cmd/*; chmod 755 app/bin/server.py; "
+        "chmod 755 cmd/*; chmod 755 app/bin/server.py; chmod 755 app/ui/index.cgi; "
         "fnpack build; ls -la {app}.fpk"
     ).format(wd=args.workdir, tar=remote_tar, app=PKG_NAME)
     print(run(["ssh", "-o", "BatchMode=yes", args.host, script]))

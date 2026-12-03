@@ -123,6 +123,9 @@ def stage(dest):
     for name in sorted(os.listdir(os.path.join(dest, "cmd"))):
         os.chmod(os.path.join(dest, "cmd", name), 0o755)
     os.chmod(os.path.join(dest, "app", "bin", "server.py"), 0o755)
+    # 桌面入口是 CGI 脚本，由 fnOS 的 http 网关直接执行；缺执行位装上去点不开，
+    # 而且安装器不一定报错，只有真正去点图标才会暴露。
+    os.chmod(os.path.join(dest, "app", "ui", "index.cgi"), 0o755)
 
     # 3) 外层图标的尺寸是 fnpack 的硬要求，尺寸不对安装器不一定报错，
     #    但应用中心会按 64/256 硬缩，图看起来是糊的
