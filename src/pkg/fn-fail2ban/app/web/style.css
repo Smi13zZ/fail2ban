@@ -1962,7 +1962,12 @@ details.raw pre {
      抬太高会把卡片里的按钮顶得比标题还显眼，行距也会跟着拉开。 */
   .btn { height: 38px; padding: 0 14px; }
   .btn.sm { height: 32px; padding: 0 10px; font-size: 13px; }
-  .icon-btn { width: 40px; height: 40px; flex-basis: 40px; }
+  /* 图标按钮在窄屏保持 34px，不跟着 .btn 一起抬。
+     这里原先有一条 `.icon-btn { 40px }`，本意是给侧栏底部的主题/语言按钮放大
+     触控目标 —— 但底部那两处被 `.sidebar-foot .icon-btn` 的 34px 管着，优先级
+     更高，那条 40px 实际只把顶栏的菜单/刷新放大了一圈：它们和同一行 32px 的
+     「重载配置」并排，40px 明显高出一截，也和另外三个应用顶栏的 34px 对不齐。
+     现在统一 34px。 */
   .copy-btn { min-width: 36px; height: 36px; }
   .input, .select, .textarea,
   input[type="text"], input[type="password"], input[type="number"],
