@@ -699,9 +699,7 @@
         try { sessionStorage.removeItem('f2b-upgrading'); } catch (e) { /* ignore */ }
         if (outcome === 'succeeded') {
           var v = now || (prog && prog.current) || '';
-          // 这条路径是「页面重新加载之后发现上一轮已经装好」——它本身不会再
-          // 触发刷新，所以不能说「正在刷新…」。用完成结论那句。
-          toast(v ? t('update.doneInPlace', { v: v }) : t('update.done', { v: v }), 'ok', 5000);
+          toast(t('update.done', { v: v }), 'ok', 4000);
         }
         return;
       }
@@ -4270,48 +4268,40 @@
 
   // 装完后的收尾。
   //
-  // 原先只有一条路：探到面板回来了就 location.reload()。这条路有两个死穴，
-  // 生产机上真的踩到了：
+  // 原实现只有一条路：探到面板回来了就 location.reload()。生产机上踩到的是
+  // 中间那段空档 —— 探测成功、reload 却没生效（手机 App 的 webview 会静默
+  // 拦下它：不报错、不跳转，try/catch 也兜不住），而「立即重新加载」按钮只在
+  // 探测**失败**时才放出来。于是既没刷新，也没有按钮，遮罩一直停在
+  // 「已更新到 vX，正在刷新…」。
   //
-  //   1) location.reload() 在飞牛手机 App 的 webview 里可能被静默拦下 ——
-  //      不报错、不跳转、也不触发任何事件。代码里那个 try/catch 什么都兜不住，
-  //      因为它「成功」返回了，只是没生效。
-  //   2) 「立即重新加载」按钮只在探测**失败**时才放出来。探测成功但刷新被拦，
-  //      正好落进两者之间的缝里：既没刷新，也没有按钮。
-  //
-  // 结果就是遮罩上那行「已更新到 vX，正在刷新…」永远停在那里，而且没有任何
-  // 可以点的东西 —— 用户只能把应用整个关掉重开。
-  //
-  // 改法：收尾不再把「刷新页面」当成唯一手段。
-  //   * 先原地重载数据（这一步不依赖浏览器行为，一定能做到），遮罩当场收起；
-  //   * 再尝试 reload 作为加分项；
-  //   * 无论刷新成没成，按钮都放出来，且改成「可以一直点」。
+  // 改法：探到面板回来就先原地收尾 —— 收起遮罩、把数据换成新进程的。
+  // 这一步全是普通接口调用，不依赖任何浏览器跳转能力，一定能做到。
+  // 然后才尝试 reload，成不成都不影响结果。
   function reloadWhenBack(attempt) {
     var n = Number(attempt) || 0;
     /* 每次探测给 3 秒上限：面板还在重启时连接可能一直挂着不返回，
        没有上限就永远走不到下面的 catch，「立即重新加载」也出不来。 */
     api('meta', { timeout: 3000 }).then(function (meta) {
-      /* 把刚探到的 meta 收下再收尾：state.meta 还是升级前那份旧快照，
-         直接拿它比版本号会得出「没变」，那条完成提示就永远不出现。 */
+      /* 先把刚探到的 meta 收下：state.meta 还是升级前那份快照，
+         直接拿它比版本号会得出「没变」，完成提示就永远不出现。 */
       if (meta && meta.app) state.meta = meta;
-      // 面板已经回来了。先把遮罩收掉、把数据换新 —— 这两件事不依赖刷新，
-      // 手机 App 里刷新被拦也不影响看到新版本。
       settleInPlace();
-      try { location.reload(); } catch (e) { /* 被拦就当它没发生，下面还有兜底 */ }
+      try { location.reload(); } catch (e) { /* 被拦就当它没发生，遮罩已经收了 */ }
     }).catch(function () {
-      if (n >= 4) showReloadButton();
+      // 等太久就把「立即重新加载」放出来：万一浏览器已经停在断网错误页上，
+      // 自动重试是回不来的，用户至少有一个按钮可以自己再试一次。
+      if (n >= 4) {
+        var btn = $("#upReload");
+        if (btn) btn.hidden = false;
+      }
       // 100 × 800ms ≈ 80 秒：够覆盖「卸载 + 安装 + 首次启动」。
-      // 到头了还没起来：按钮放出来，让用户自己决定，不要把遮罩一直挂着。
-      if (n >= 100) { showReloadButton(); return; }
+      if (n >= 100) { try { location.reload(); } catch (e) { /* ignore */ } return; }
       setTimeout(function () { reloadWhenBack(n + 1); }, 800);
     });
   }
 
-  /* 刷新页面被拦时的兜底：收起遮罩、把当前视图的数据重新拉一遍、写一行
-     完成结论。这些全是普通接口调用，不依赖任何浏览器跳转能力。
-
-     注意这里**不要**指引用户去点「立即重新加载」：那个按钮长在遮罩里，
-     而遮罩在这一步已经被收起来了。指一个看不见的按钮比不给指引更糟。 */
+  /* 刷新页面被拦时的兜底：收起遮罩、把当前视图的数据重新拉一遍。
+     这两件事不依赖浏览器跳转能力，刷新成不成都能让用户看到新版本。 */
   function settleInPlace() {
     var before = state.update.before || '';
     var now = (state.meta && state.meta.app && state.meta.app.version) || '';
@@ -4319,17 +4309,9 @@
     closeUpOverlay();
     try { sessionStorage.removeItem('f2b-upgrading'); } catch (e) { /* ignore */ }
     if (now && now !== before) {
-      toast(t('update.doneInPlace', { v: now }), 'ok', 6000);
+      toast(t('update.done', { v: now }), 'ok', 6000);
     }
-    // 拉一遍全局状态，页面上的版本号与各页数据都会换成新进程的
     refresh(false);
-  }
-
-  /* 把「立即重新加载」放出来。它现在不只在探测失败时出现 ——
-     刷新成功的话页面已经换了，用户根本看不到它；刷新被拦时它是唯一的出口。 */
-  function showReloadButton() {
-    var btn = $("#upReload");
-    if (btn) btn.hidden = false;
   }
 
   // mode: "ok" 装完 / "failed" 后端明确报错 / "timeout" 我们等不到了（不代表升级失败）
@@ -6515,15 +6497,7 @@
 
     // 升级遮罩：「立即重新加载」与超时后的手动兜底
     var upReloadBtn = $('#upReload');
-    if (upReloadBtn) upReloadBtn.addEventListener('click', function () {
-      /* 刷新被拦时的兜底：按钮除了试着刷新，也负责把遮罩收掉。
-         手机上 location.reload() 可能被静默忽略 —— 只靠它的话，
-         用户点了按钮页面还是原样，会以为按钮也坏了。 */
-      try { location.reload(); } catch (e) { /* ignore */ }
-      setTimeout(function () {
-        if (document.visibilityState === 'visible') settleInPlace();
-      }, 800);
-    });
+    if (upReloadBtn) upReloadBtn.addEventListener('click', function () { location.reload(); });
 
     // 新版本提示条上的三个动作
     var bannerDetail = $('#upBannerDetail');

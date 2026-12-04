@@ -441,45 +441,21 @@ def check_reload_fallback(src):
         fails.append("探测成功时没有先 settleInPlace() —— 只调 reload 的话，"
                      "刷新被拦就什么都不发生")
 
-    # 3) 按钮不能只在失败分支里放出来
-    if "function showReloadButton(" not in src:
-        fails.append("缺少 showReloadButton()：按钮的出现条件散落在分支里，"
-                     "容易又变成「只有失败才给出口」")
-    else:
-        # 探测成功分支里也要给出口（reload 被拦时它是唯一的按钮）
-        then_part = m.group(1) if m else ""
-        if then_part and "showReloadButton()" not in then_part \
-                and "settleInPlace()" not in then_part:
-            fails.append("探测成功分支里既没有原地收尾也没有按钮")
+    # 3) 「立即重新加载」按钮的出口不能被拆掉
+    #
+    # 按钮本身是四个应用共有的设计：只在探测失败够多次之后才放出来。
+    # 这里守的是「失败分支里仍然会把它放出来」——把它删掉的话，探测真失败时
+    # 用户就只剩一个永远不动的遮罩，没有任何可点的东西。
+    if "upReload" not in src:
+        fails.append("找不到 upReload 按钮的引用：探测失败时用户没有任何出口")
+    elif not re.search(r'\$\("#upReload"\)[\s\S]{0,80}hidden\s*=\s*false', src):
+        fails.append("失败分支里没有放出「立即重新加载」按钮")
 
     # 4) 200 但非 JSON 必须当失败
     if not re.search(r"if\s*\(\s*data\s*===\s*null\s*\)", src):
         fails.append("api() 没有把「200 但响应体不是 JSON」当失败 —— "
                      "网关在服务重启那几秒会返回一个空壳，会被误判成"
                      "「接口通了、版本没变」，遮罩一直挂着")
-
-    # 5) 指引文案不能提到遮罩里的按钮
-    #
-    # settleInPlace() 里先 closeUpOverlay() 再 toast()，那个「立即重新加载」
-    # 按钮长在遮罩里，弹提示时它已经跟着遮罩一起收起来了。文案里写
-    # 「点下面的立即重新加载」等于指一个看不见的东西 —— 比不给指引更糟。
-    i18n_p = os.path.join(REPO, "src", "pkg", "fn-fail2ban", "app", "web", "i18n.js")
-    if os.path.isfile(i18n_p):
-        i18n = io.open(i18n_p, encoding="utf-8", errors="replace").read()
-        for key in ("update.doneInPlace",):
-            m2 = re.search(r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)"' % re.escape(key), i18n)
-            if not m2:
-                fails.append("找不到词条 %s" % key)
-                continue
-            value = m2.group(1)
-            for bad, why in (
-                    ("立即重新加载", "遮罩已收起，按钮不可见"),
-                    ("右上角", "按钮不在右上角，它在遮罩框底部居中"),
-            ):
-                if bad in value:
-                    fails.append("%s 的文案提到了「%s」—— %s。"
-                                 "这条提示出现时遮罩已经收起，指引等于指向空处"
-                                 % (key, bad, why))
 
     return fails
 
