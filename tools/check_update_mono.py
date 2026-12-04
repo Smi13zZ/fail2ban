@@ -458,6 +458,29 @@ def check_reload_fallback(src):
                      "网关在服务重启那几秒会返回一个空壳，会被误判成"
                      "「接口通了、版本没变」，遮罩一直挂着")
 
+    # 5) 指引文案不能提到遮罩里的按钮
+    #
+    # settleInPlace() 里先 closeUpOverlay() 再 toast()，那个「立即重新加载」
+    # 按钮长在遮罩里，弹提示时它已经跟着遮罩一起收起来了。文案里写
+    # 「点下面的立即重新加载」等于指一个看不见的东西 —— 比不给指引更糟。
+    i18n_p = os.path.join(REPO, "src", "pkg", "fn-fail2ban", "app", "web", "i18n.js")
+    if os.path.isfile(i18n_p):
+        i18n = io.open(i18n_p, encoding="utf-8", errors="replace").read()
+        for key in ("update.doneInPlace",):
+            m2 = re.search(r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)"' % re.escape(key), i18n)
+            if not m2:
+                fails.append("找不到词条 %s" % key)
+                continue
+            value = m2.group(1)
+            for bad, why in (
+                    ("立即重新加载", "遮罩已收起，按钮不可见"),
+                    ("右上角", "按钮不在右上角，它在遮罩框底部居中"),
+            ):
+                if bad in value:
+                    fails.append("%s 的文案提到了「%s」—— %s。"
+                                 "这条提示出现时遮罩已经收起，指引等于指向空处"
+                                 % (key, bad, why))
+
     return fails
 
 
