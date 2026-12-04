@@ -85,6 +85,41 @@ jobs:
           python3 tools/test_logwatch_mutants.py
           python3 tools/test_backup_restore.py
 
+      # 闸门失败时把每一步的退出码与输出留成 artifact。
+      # GitHub 的日志接口在本仓库上取不到（401），失败原因只能靠这一步带出来。
+      - name: 收集闸门诊断
+        if: failure()
+        run: |
+          set +e
+          {
+            echo "=== 环境 ==="
+            python3 --version
+            node --version
+            uname -a
+            echo
+            echo "=== 逐个闸门（单独跑，记录退出码）==="
+            for s in check_structure check_docs check_version check_i18n check_css check_web \
+                     check_update_mono test_update_gate_mutants test_update_flow \
+                     test_logwatch test_logwatch_mutants test_backup_restore; do
+              echo "----- $s -----"
+              python3 "tools/$s.py" 2>&1 | tail -40
+              echo "exit=$?"
+            done
+            echo
+            echo "=== git 状态（闸门跑完是否留下改动）==="
+            git status --porcelain
+            git diff --stat
+          } > gates-diagnostic.txt 2>&1
+          cat gates-diagnostic.txt
+
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: gates-diagnostic
+          path: gates-diagnostic.txt
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: 安装 fnpack
         run: |
           set -euo pipefail
