@@ -118,6 +118,14 @@ def main(argv=None):
 
     print("Python：%s" % sys.version.split()[0])
     print("node  ：%s" % (node or "未找到（前端语法检查会因此失败，不算通过）"))
+    # 升级遮罩那道闸门要读 PNG 的 alpha 通道核对图标圆角，需要 Pillow。
+    # 本机装过、CI 默认没装 —— 这个差异会让「本地全绿、CI 红」，在 CI 上
+    # 表现为一句「没有 Pillow，无法核对图标圆角」，与代码改动毫无关系。
+    try:
+        import PIL  # noqa: F401
+        print("Pillow：%s" % getattr(PIL, "__version__", "已安装"))
+    except ImportError:
+        print("Pillow：未安装 —— 升级遮罩闸门会因此失败（pip install pillow）")
     print("")
 
     failures = []

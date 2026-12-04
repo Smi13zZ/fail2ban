@@ -45,6 +45,15 @@ jobs:
         with:
           node-version: "20"
 
+      # 闸门里有一项要读 PNG 的 alpha 通道核对图标圆角（tools/check_update_mono.py
+      # 的 check_icon_rounded）。runner 上默认没有 Pillow，闸门会直接判失败。
+      # 只装这一个纯读图的依赖，不引入运行时依赖 —— 面板本身仍是零第三方依赖。
+      - name: 安装闸门依赖
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check pillow
+          python3 -c "import PIL; print('Pillow', PIL.__version__)"
+
       - name: 读 manifest 元信息
         id: meta
         run: |
