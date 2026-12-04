@@ -431,8 +431,10 @@ def check_reload_fallback(src):
                 fails.append("settleInPlace() 里%s" % why)
 
     # 2) 探测成功那条分支必须调它
-    m = re.search(r"api\('meta',\s*\{\s*timeout:\s*3000\s*\}\)\.then\(function\s*\(\)\s*\{"
-                  r"([\s\S]{0,400}?)\}\)\.catch", src)
+    #    签名允许带参数：现在要把刚探到的 meta 收下再收尾（state.meta 还是
+    #    升级前的旧快照，直接比版本号会得出「没变」，完成提示永远不出现）。
+    m = re.search(r"api\('meta',\s*\{\s*timeout:\s*3000\s*\}\)\.then\(function\s*\(\s*\w*\s*\)\s*\{"
+                  r"([\s\S]{0,600}?)\}\)\.catch", src)
     if not m:
         fails.append("找不到 reloadWhenBack 里探测 meta 的那段（结构变了，闸门需同步）")
     elif "settleInPlace()" not in m.group(1):

@@ -4290,7 +4290,10 @@
     var n = Number(attempt) || 0;
     /* 每次探测给 3 秒上限：面板还在重启时连接可能一直挂着不返回，
        没有上限就永远走不到下面的 catch，「立即重新加载」也出不来。 */
-    api('meta', { timeout: 3000 }).then(function () {
+    api('meta', { timeout: 3000 }).then(function (meta) {
+      /* 把刚探到的 meta 收下再收尾：state.meta 还是升级前那份旧快照，
+         直接拿它比版本号会得出「没变」，那条完成提示就永远不出现。 */
+      if (meta && meta.app) state.meta = meta;
       // 面板已经回来了。先把遮罩收掉、把数据换新 —— 这两件事不依赖刷新，
       // 手机 App 里刷新被拦也不影响看到新版本。
       settleInPlace();
