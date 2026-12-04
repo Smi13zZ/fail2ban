@@ -699,7 +699,9 @@
         try { sessionStorage.removeItem('f2b-upgrading'); } catch (e) { /* ignore */ }
         if (outcome === 'succeeded') {
           var v = now || (prog && prog.current) || '';
-          toast(t('update.done', { v: v }), 'ok', 4000);
+          // 这条路径是「页面重新加载之后发现上一轮已经装好」——它本身不会再
+          // 触发刷新，所以不能说「正在刷新…」。用完成结论那句。
+          toast(v ? t('update.doneInPlace', { v: v }) : t('update.done', { v: v }), 'ok', 5000);
         }
         return;
       }
