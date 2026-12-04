@@ -54,6 +54,14 @@ def main():
             print("FAIL", item)
         return 1
 
+    # 收尾不能只靠 location.reload()：手机 App 的 webview 会静默拦下它，
+    # 而按钮原先只在探测失败时才出现 —— 两段代码凑成死局，遮罩永远停着。
+    extra = check_reload_fallback(src)
+    if extra:
+        for item in extra:
+            print("FAIL", item)
+        return 1
+
     extra = check_assets_removed()
     if extra:
         for item in extra:
@@ -380,6 +388,73 @@ def check_indeterminate_and_verline():
 
 
     fails.extend(check_app_shell(css))
+
+    return fails
+
+
+def check_reload_fallback(src):
+    """收尾不能只靠 location.reload()。
+
+    生产机实际踩到过：升级装完了、面板也回来了，遮罩却一直停在
+    「已更新到 vX，正在刷新…」，而且没有任何可点的东西。
+
+    原因是那两段代码凑成了死局：
+      * reloadWhenBack 探到 meta 通了就只调 location.reload()；
+      * 「立即重新加载」按钮只在**探测失败**的分支里放出来。
+
+    飞牛手机 App 的 webview 里 location.reload() 可能被静默拦下 ——
+    不报错、不跳转，try/catch 也兜不住（它「成功」返回了，只是没生效）。
+    于是探测成功 + 刷新被拦这个组合，正好落在两条分支中间的缝里：
+    既没刷新，也没有按钮。
+
+    所以要守住三件事：
+      1. 探测成功时必须先做一件不依赖浏览器跳转的事（原地收尾），
+         不能把「让用户看到新版本」全押在 reload 上；
+      2. 「立即重新加载」按钮不能只在失败分支里出现；
+      3. 接口返回 200 但响应体不是 JSON 时按失败处理 —— 网关在服务重启
+         那几秒会甩一个 9 字节的空壳，原样返回 null 会被当成
+         「接口通了、只是版本没变」，遮罩同样会一直挂着。
+    """
+    fails = []
+
+    # 1) 必须存在原地收尾这条路径
+    if "function settleInPlace(" not in src:
+        fails.append("缺少 settleInPlace()：收尾时没有不依赖页面刷新的兜底，"
+                     "手机 App 里刷新被拦就永远停在遮罩上")
+    else:
+        body = src.split("function settleInPlace(", 1)[1].split("\n  }", 1)[0]
+        for piece, why in (
+                ("closeUpOverlay()", "没把遮罩收起来"),
+                ("refresh(", "没有重新拉一遍数据（页面数据还是旧的）"),
+        ):
+            if piece not in body:
+                fails.append("settleInPlace() 里%s" % why)
+
+    # 2) 探测成功那条分支必须调它
+    m = re.search(r"api\('meta',\s*\{\s*timeout:\s*3000\s*\}\)\.then\(function\s*\(\)\s*\{"
+                  r"([\s\S]{0,400}?)\}\)\.catch", src)
+    if not m:
+        fails.append("找不到 reloadWhenBack 里探测 meta 的那段（结构变了，闸门需同步）")
+    elif "settleInPlace()" not in m.group(1):
+        fails.append("探测成功时没有先 settleInPlace() —— 只调 reload 的话，"
+                     "刷新被拦就什么都不发生")
+
+    # 3) 按钮不能只在失败分支里放出来
+    if "function showReloadButton(" not in src:
+        fails.append("缺少 showReloadButton()：按钮的出现条件散落在分支里，"
+                     "容易又变成「只有失败才给出口」")
+    else:
+        # 探测成功分支里也要给出口（reload 被拦时它是唯一的按钮）
+        then_part = m.group(1) if m else ""
+        if then_part and "showReloadButton()" not in then_part \
+                and "settleInPlace()" not in then_part:
+            fails.append("探测成功分支里既没有原地收尾也没有按钮")
+
+    # 4) 200 但非 JSON 必须当失败
+    if not re.search(r"if\s*\(\s*data\s*===\s*null\s*\)", src):
+        fails.append("api() 没有把「200 但响应体不是 JSON」当失败 —— "
+                     "网关在服务重启那几秒会返回一个空壳，会被误判成"
+                     "「接口通了、版本没变」，遮罩一直挂着")
 
     return fails
 

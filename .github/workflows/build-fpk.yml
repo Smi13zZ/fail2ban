@@ -78,6 +78,8 @@ jobs:
           python3 tools/check_i18n.py
           python3 tools/check_css.py
           python3 tools/check_web.py
+          python3 tools/check_update_mono.py
+          python3 tools/test_update_gate_mutants.py
           python3 tools/test_update_flow.py
           python3 tools/test_logwatch.py
           python3 tools/test_logwatch_mutants.py

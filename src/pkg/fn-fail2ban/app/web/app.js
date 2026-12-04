@@ -298,6 +298,17 @@
           err.payload = data || {};
           throw err;
         }
+        /* 200 但响应体不是 JSON —— 网关在服务重启那几秒会直接甩一个空壳
+           （实测 9 字节），状态码却是 200。原样返回 null 会让调用方把它当成
+           「接口通了、只是没数据」，于是把版本号判成「还没变」，升级遮罩
+           一直挂着。这里按失败处理，让上层走自己的重试分支。 */
+        if (data === null) {
+          var bad = new Error(t('err.http', { code: res.status }));
+          bad.status = res.status;
+          bad.code = 'badBody';
+          bad.payload = {};
+          throw bad;
+        }
         return data;
       });
     });
@@ -4255,28 +4266,62 @@
     paintUpdateFail();
   }
 
-  // 装完后的自动刷新要等面板真的回来再刷。
-  // 升级脚本是「停服务 → 卸载 → 安装 → 启动」，成功结论出现的那一刻服务
-  // 往往正要停：这时立刻 location.reload() 等于主动撞进离线空窗，浏览器停在
-  // 错误页上再也回不来，用户看到的就是「更新完卡在这个界面刷新不出来」。
-  // 所以改成先探一次 meta（能答上来说明新进程已经在服务），拿不到就退避重试。
+  // 装完后的收尾。
+  //
+  // 原先只有一条路：探到面板回来了就 location.reload()。这条路有两个死穴，
+  // 生产机上真的踩到了：
+  //
+  //   1) location.reload() 在飞牛手机 App 的 webview 里可能被静默拦下 ——
+  //      不报错、不跳转、也不触发任何事件。代码里那个 try/catch 什么都兜不住，
+  //      因为它「成功」返回了，只是没生效。
+  //   2) 「立即重新加载」按钮只在探测**失败**时才放出来。探测成功但刷新被拦，
+  //      正好落进两者之间的缝里：既没刷新，也没有按钮。
+  //
+  // 结果就是遮罩上那行「已更新到 vX，正在刷新…」永远停在那里，而且没有任何
+  // 可以点的东西 —— 用户只能把应用整个关掉重开。
+  //
+  // 改法：收尾不再把「刷新页面」当成唯一手段。
+  //   * 先原地重载数据（这一步不依赖浏览器行为，一定能做到），遮罩当场收起；
+  //   * 再尝试 reload 作为加分项；
+  //   * 无论刷新成没成，按钮都放出来，且改成「可以一直点」。
   function reloadWhenBack(attempt) {
     var n = Number(attempt) || 0;
     /* 每次探测给 3 秒上限：面板还在重启时连接可能一直挂着不返回，
-       没有上限就永远走不到下面的 catch，退避重试和「立即重新加载」都出不来。 */
+       没有上限就永远走不到下面的 catch，「立即重新加载」也出不来。 */
     api('meta', { timeout: 3000 }).then(function () {
-      try { location.reload(); } catch (e) { /* ignore */ }
+      // 面板已经回来了。先把遮罩收掉、把数据换新 —— 这两件事不依赖刷新，
+      // 手机 App 里刷新被拦也不影响看到新版本。
+      settleInPlace();
+      try { location.reload(); } catch (e) { /* 被拦就当它没发生，下面还有兜底 */ }
     }).catch(function () {
-      // 等太久就把「立即重新加载」放出来：万一浏览器已经停在断网错误页上，
-      // 自动重试是回不来的，用户至少有一个按钮可以自己再试一次。
-      if (n >= 4) {
-        var btn = $("#upReload");
-        if (btn) btn.hidden = false;
-      }
+      if (n >= 4) showReloadButton();
       // 100 × 800ms ≈ 80 秒：够覆盖「卸载 + 安装 + 首次启动」。
-      if (n >= 100) { try { location.reload(); } catch (e) { /* ignore */ } return; }
+      // 到头了还没起来：按钮放出来，让用户自己决定，不要把遮罩一直挂着。
+      if (n >= 100) { showReloadButton(); return; }
       setTimeout(function () { reloadWhenBack(n + 1); }, 800);
     });
+  }
+
+  /* 刷新页面被拦时的兜底：收起遮罩、把当前视图的数据重新拉一遍、写一行
+     完成结论。这些全是普通接口调用，不依赖任何浏览器跳转能力。 */
+  function settleInPlace() {
+    var before = state.update.before || '';
+    var now = (state.meta && state.meta.app && state.meta.app.version) || '';
+    stopUpdatePoll();
+    closeUpOverlay();
+    try { sessionStorage.removeItem('f2b-upgrading'); } catch (e) { /* ignore */ }
+    if (now && now !== before) {
+      toast(t('update.doneInPlace', { v: now }), 'ok', 6000);
+    }
+    // 拉一遍全局状态，页面上的版本号与各页数据都会换成新进程的
+    refresh(false);
+  }
+
+  /* 把「立即重新加载」放出来。它现在不只在探测失败时出现 ——
+     刷新成功的话页面已经换了，用户根本看不到它；刷新被拦时它是唯一的出口。 */
+  function showReloadButton() {
+    var btn = $("#upReload");
+    if (btn) btn.hidden = false;
   }
 
   // mode: "ok" 装完 / "failed" 后端明确报错 / "timeout" 我们等不到了（不代表升级失败）
@@ -6462,7 +6507,15 @@
 
     // 升级遮罩：「立即重新加载」与超时后的手动兜底
     var upReloadBtn = $('#upReload');
-    if (upReloadBtn) upReloadBtn.addEventListener('click', function () { location.reload(); });
+    if (upReloadBtn) upReloadBtn.addEventListener('click', function () {
+      /* 刷新被拦时的兜底：按钮除了试着刷新，也负责把遮罩收掉。
+         手机上 location.reload() 可能被静默忽略 —— 只靠它的话，
+         用户点了按钮页面还是原样，会以为按钮也坏了。 */
+      try { location.reload(); } catch (e) { /* ignore */ }
+      setTimeout(function () {
+        if (document.visibilityState === 'visible') settleInPlace();
+      }, 800);
+    });
 
     // 新版本提示条上的三个动作
     var bannerDetail = $('#upBannerDetail');

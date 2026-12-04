@@ -72,6 +72,10 @@ def build_gates(node, quick):
         # 升级遮罩的阶段收敛：阶段只前进 / attempt 隔离 / 不用安装响应画进度。
         # 这三条是「更新完卡在遮罩里」的直接成因，纯静态即可判定。
         Gate("升级阶段收敛", [PY, os.path.join(TOOLS, "check_update_mono.py")]),
+        # 收尾不能只靠 location.reload()：手机 App 的 webview 会静默拦下它。
+        # 这道变异测试确认上一条闸门真能抓到「退回只调 reload」。
+        Gate("升级收尾自测（变异样本）",
+             [PY, os.path.join(TOOLS, "test_update_gate_mutants.py")]),
         # Release 正文的 Markdown 渲染器：排版那条是功能，安全那条是防线
         # （正文是外网拉回来的，先渲染再清理会在 onerror= / javascript: 上漏）。
         # 它是 node 脚本，用 Node 跑，不是 Python。
