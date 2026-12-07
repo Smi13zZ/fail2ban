@@ -16,6 +16,8 @@ import hmac
 import json
 import os
 import secrets
+import shutil
+import stat
 import tempfile
 import time
 
@@ -35,7 +37,10 @@ WEB_DIR = os.path.join(APP_DIR, "web")
 
 CREDENTIALS_FILE = os.path.join(ETC_DIR, "credentials.json")
 PREFS_FILE = os.path.join(VAR_DIR, "prefs.json")
-BACKUP_DIR = os.path.join(VAR_DIR, "backup")
+#: 配置快照目录。另外三个产品线都叫 ``backups``（复数），这里 26.12.30 起对齐。
+BACKUP_DIR = os.path.join(VAR_DIR, "backups")
+#: 旧名字。升级上来时里面可能还有历史快照，见 migrate_backup_dir()。
+LEGACY_BACKUP_DIR = os.path.join(VAR_DIR, "backup")
 CUSTOM_FILTER_LIST = os.path.join(VAR_DIR, "custom-filters.list")
 
 # 界面偏好：theme / lang / sidebar / density 是「看」的，logLines / autoReload /
@@ -94,9 +99,93 @@ def _clean_pref(key: str, value):
     return value if value is not None else default
 
 
+def migrate_backup_dir() -> None:
+    """把旧目录 ``backup/`` 里的历史快照搬进 ``backups/``，并收紧已有文件的权限。
+
+    搬只在**新目录还不存在**时做，这样重复调用不会把用户后来删掉的文件再变出来。
+    但**权限修正每次启动都做**：26.12.29 那一版把快照搬过来时还没收紧 mode，
+    现场因此留下一批 700 的 .bak；只在「搬迁那一次」chmod 的话，这些文件永远
+    不会被动到。.bak 里装的是 jail 与 prefs 的内容，不该带执行位。
+    """
+    if os.path.isdir(LEGACY_BACKUP_DIR) and not os.path.exists(BACKUP_DIR):
+        _move_legacy_snapshots()
+    _tighten_snapshot_modes()
+
+
+def _move_legacy_snapshots() -> None:
+    """搬一次：新建 backups/，把 backup/ 里能搬的都挪过来，然后删掉旧目录。"""
+    try:
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+    except OSError:
+        return
+    moved_all = True
+    try:
+        entries = os.listdir(LEGACY_BACKUP_DIR)
+    except OSError:
+        return
+    for name in entries:
+        source = os.path.join(LEGACY_BACKUP_DIR, name)
+        target = os.path.join(BACKUP_DIR, name)
+        if os.path.exists(target):
+            continue
+        try:
+            os.replace(source, target)
+        except OSError:
+            # 跨设备时 os.replace 会失败，退回复制 + 删除
+            try:
+                shutil.copy2(source, target)
+                os.unlink(source)
+            except OSError:
+                moved_all = False
+    if not moved_all:
+        # 还有搬不动的东西：旧目录留着，下次启动再试。
+        return
+    try:
+        os.rmdir(LEGACY_BACKUP_DIR)
+    except OSError:
+        pass
+
+
+def _tighten_snapshot_modes() -> None:
+    """把 backups/ 里的 *.bak 统一成 600。
+
+    每次启动都跑，而不是只在迁移时跑：一次搬过来的文件可能来自任何历史版本，
+    其中就有把 .bak 写成 700 的那些。只处理 .bak —— 同目录下的 *.tar.gz 归
+    backup.py 管，那边有自己的 chmod。
+    """
+    try:
+        entries = os.listdir(BACKUP_DIR)
+    except OSError:
+        return
+    for name in entries:
+        if not name.endswith(".bak"):
+            continue
+        path = os.path.join(BACKUP_DIR, name)
+        try:
+            if stat.S_IMODE(os.stat(path).st_mode) == 0o600:
+                continue
+        except OSError:
+            continue
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
 def ensure_dirs() -> None:
+    # 迁移必须在建新目录之前跑：一旦 makedirs 把 backups/ 建出来，
+    # migrate_backup_dir() 就会认为「已经搬过了」而直接返回。
+    migrate_backup_dir()
     for path in (ETC_DIR, VAR_DIR, BACKUP_DIR):
         os.makedirs(path, exist_ok=True)
+    # 目录权限不能交给 umask：迁移时新建的 backups/ 会按 022 变成 755，
+    # 而旧目录是 700。仓库里存的是 jail 配置与 prefs（含 updateToken 字段），
+    # 历史上它就是 700，别因为一次改名把它放宽。
+    for path in (VAR_DIR, BACKUP_DIR):
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------

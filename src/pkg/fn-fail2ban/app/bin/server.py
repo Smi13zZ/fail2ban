@@ -2015,6 +2015,15 @@ def main() -> int:
 
     store.ensure_dirs()
     jailconf.ensure_dirs()
+    # 目录改名（backup -> backups，归档从 @appshare 挪到 @appdata）的收尾：
+    # store.ensure_dirs() 已经搬了快照，这里搬归档。放在启动路径上而不是
+    # 备份发生时，是为了让用户升级后第一次打开面板就能看到历史备份还在。
+    try:
+        moved = backup.migrate_archives()
+        if moved:
+            print(f"已迁移 {moved} 个归档备份到 {backup.resolve_directory()}", flush=True)
+    except Exception as exc:  # noqa: BLE001 - 迁移失败不该挡住启动
+        print(f"归档备份迁移跳过：{exc}", file=sys.stderr)
     try:
         os.chmod(store.CREDENTIALS_FILE, 0o600)
     except OSError:

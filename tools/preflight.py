@@ -92,6 +92,10 @@ def build_gates(node, quick):
         Gate("监控文件对齐自测（变异样本）",
              [PY, os.path.join(TOOLS, "test_logwatch_mutants.py")]),
         Gate("备份恢复回归", [PY, os.path.join(TOOLS, "test_backup_restore.py")]),
+        # 目录改名（backup -> backups）与归档从 @appshare 挪到 @appdata 的迁移。
+        # 迁移只在「旧目录存在且新目录不存在」时跑一次，写错的表现是升级后
+        # 历史备份凭空消失或重复出现，都不会报错 —— 所以单独锁一条。
+        Gate("备份目录迁移", [PY, os.path.join(TOOLS, "test_backup_migration.py")]),
     ]
     if quick:
         return gates

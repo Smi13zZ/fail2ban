@@ -77,8 +77,13 @@ def update_dir(var_dir):
 
 
 def snapshot_dir(var_dir):
-    """配置文件快照目录（jailconf.backup_file 的落点）。"""
-    return os.path.join(var_dir, "backup") if var_dir else ""
+    """配置文件快照目录（jailconf.backup_file 的落点）。
+
+    目录名与 store.BACKUP_DIR 必须一致（``backups``，复数）。这里不 import
+    store 是为了让 storage 保持零内部依赖、能在纯路径测试里单独跑，所以名字
+    重复写一次 —— 两处不一致会让「存储」页统计一个空目录，而快照实际落在别处。
+    """
+    return os.path.join(var_dir, "backups") if var_dir else ""
 
 
 def server_log(var_dir):
@@ -294,7 +299,7 @@ def snapshots_list(var_dir):
 #: 这里的 ("update",) 只是拿不到 installer 时的退路。
 LAYOUT = (
     ("update_dir", "更新缓存", ("update",), "dir", False),
-    ("backup_dir", "配置快照", ("backup",), "dir", False),
+    ("backup_dir", "配置快照", ("backups",), "dir", False),
     ("server_log", "运行日志", ("server.log",), "file", False),
     ("server_log1", "运行日志（上一份）", ("server.log.1",), "file", False),
     # install.log 在 @appdata/update 里，而「更新缓存」那一行指的是 @apphome 下的

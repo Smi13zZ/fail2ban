@@ -10,7 +10,10 @@ import glob
 import io
 import json
 import os
+import re
+import shutil
 import socket
+import stat
 import tarfile
 import threading
 import time
@@ -22,7 +25,11 @@ import store
 
 SETTINGS_FILE = os.path.join(store.VAR_DIR, "backup.json")
 APP_FOLDER_NAME = "fn-fail2ban"
-BACKUP_SUBDIR = "backup"
+#: 归档备份（用户可见的 tar.gz）落点。与另外三个产品线的目录名对齐：
+#: 都是 ``backups``（复数），而内部快照目录也用同一套命名。
+#: 注意它与 store.BACKUP_DIR 指向**同一个** ``<var>/backups``：一个是归档，
+#: 一个是 *.bak 快照，两类文件靠文件名区分，不靠目录区分。
+BACKUP_SUBDIR = "backups"
 ARCHIVE_PREFIX = APP_FOLDER_NAME
 APPSHARE_NAME = "@appshare"
 CHECK_INTERVAL = 600          # 调度线程轮询间隔（秒）
@@ -63,7 +70,54 @@ def load_settings() -> dict:
         settings["keep"] = max(1, min(int(settings.get("keep") or DEFAULT_KEEP), 200))
     except (TypeError, ValueError):
         settings["keep"] = DEFAULT_KEEP
+    settings["directory"] = _clean_stored_directory(settings.get("directory"))
+    settings["lastStatus"] = _clean_last_status(settings.get("lastStatus"))
     return settings
+
+
+def _clean_last_status(status):
+    """把 lastStatus 里指向旧默认位置的路径改写成当前默认位置。
+
+    升级后「备份设置」页会显示上一轮的结果，里面那句「已备份到
+    /vol1/@appshare/fn-fail2ban/backup」已经不再成立 —— 目录被搬走并删掉了。
+    留着它等于告诉用户去一个不存在的地方找备份。只改写路径，不假装那次成功
+    变成了失败。
+    """
+    if not isinstance(status, dict):
+        return status
+    out = dict(status)
+    message = out.get("message")
+    if isinstance(message, str) and message:
+        # 按正则找旧路径，不依赖 legacy_share_directory()：那个要真的 glob 到
+        # 挂载点，在数据盘离线的机器上返回空，替换就悄悄失效了。
+        current = default_directory()
+        out["message"] = _LEGACY_SHARE_RE_LOOSE.sub(
+            lambda m: current if current else m.group(0), message)
+    return out
+
+
+def _clean_stored_directory(raw) -> str:
+    """把一个「已固化的备份目录」收敛回空串（= 跟随默认）。
+
+    26.12.30 改了默认落点并把目录名从 ``backup`` 换成 ``backups``。老用户若
+    在面板里点过一次保存，draft 里那份**解析后**的旧路径就会被写进 backup.json，
+    升级后备份继续往共享区写 —— 默认值改了、行为没改，比不改还糟。
+
+    所以这里把「指向旧默认位置」的值当成空串处理：语义上它本来就是「跟随默认」，
+    只是当年被固化了。真正的自定义路径（用户自己选的别的目录）原样保留。
+    """
+    text = (raw or "").strip() if isinstance(raw, str) else ""
+    if not text:
+        return ""
+    normalized = _normalize_for_check(text)
+    # 旧默认位置在共享区，形如 /vol<N>/@appshare/fn-fail2ban/backup。
+    # 这里按正则认，不依赖 volume_roots()：那玩意要真的 glob 到挂载点，
+    # 在测试环境或把数据盘拔掉的机器上会返回空，于是这条收敛就悄悄失效了。
+    if _LEGACY_SHARE_RE.match(normalized):
+        return ""
+    if normalized == _normalize_for_check(os.path.join(store.VAR_DIR, LEGACY_SHARE_SUBDIR)):
+        return ""
+    return text
 
 
 def _normalize_for_check(path: str) -> str:
@@ -122,23 +176,131 @@ def volume_roots() -> list[str]:
 
 
 def default_directory() -> str:
-    """默认备份目录：fnOS 共享目录下应用自己的 ``backup`` 子目录。
+    """默认备份目录：应用数据目录下的 ``backups``。
 
-    优先 ``/vol1/@appshare/fn-fail2ban/backup``，这样在「文件管理」里能直接看到；
-    没有 /vol1 时退到其它存储空间；一个存储空间都没有（例如本地开发环境）
-    才退回应用数据目录，避免在只读的根文件系统上凭空建目录。
+    这里刻意**不用** ``@appshare``。共享区对 Administrators 组是敞开读的
+    （/vol1 以 trimacl 挂载，权限位会被绕过），而备份是恢复用的中间产物，
+    不属于「用户要用的文件」。放在 @appdata 还有个直接好处：fnOS 卸载时
+    刻意保留它，重装后历史备份还在。
+
+    目录名与另外三个产品线一致（``backups``），且与配置快照目录
+    ``store.BACKUP_DIR`` 是同一个 —— 归档（``*.tar.gz``）与快照（``*.bak``）
+    靠文件名区分，不需要两个目录。
+    """
+    return os.path.join(store.VAR_DIR, BACKUP_SUBDIR)
+
+
+#: 26.12.30 之前归档备份落在共享区的 ``backup``（单数）。
+#: 这是历史事实，不能跟着 BACKUP_SUBDIR 一起改名，否则迁移找不到旧文件。
+LEGACY_SHARE_SUBDIR = "backup"
+
+#: 旧默认落点的形态：/vol<N>/@appshare/<app>/backup。
+#: 用正则而不是拼字符串，是因为判断「这条已存路径是不是当年的默认值」不该
+#: 依赖挂载点当前是否还在 —— 数据盘暂时离线时，收敛逻辑仍应生效。
+_LEGACY_SHARE_RE = re.compile(
+    r"^/vol[0-9]+/" + re.escape(APPSHARE_NAME) + r"/" + re.escape(APP_FOLDER_NAME)
+    + r"/" + re.escape(LEGACY_SHARE_SUBDIR) + r"$"
+)
+
+#: 同一形态，但用于在一段普通文本里找出旧路径（lastStatus 的提示语）。
+_LEGACY_SHARE_RE_LOOSE = re.compile(
+    r"/vol[0-9]+/" + re.escape(APPSHARE_NAME) + r"/" + re.escape(APP_FOLDER_NAME)
+    + r"/" + re.escape(LEGACY_SHARE_SUBDIR) + r"(?![A-Za-z0-9_./-])"
+)
+
+
+def legacy_share_directory() -> str:
+    """26.12.30 之前归档备份的默认落点（共享区）。
+
+    只在迁移旧文件时用。用户若在设置里显式选了某个目录，那不在这里的管辖范围。
     """
     volumes = volume_roots()
     root = "/vol1" if "/vol1" in volumes else (volumes[0] if volumes else "")
     if not root:
-        return os.path.join(store.VAR_DIR, BACKUP_SUBDIR)
-    return os.path.join(root, APPSHARE_NAME, APP_FOLDER_NAME, BACKUP_SUBDIR)
+        return ""
+    return os.path.join(root, APPSHARE_NAME, APP_FOLDER_NAME, LEGACY_SHARE_SUBDIR)
 
 
 def resolve_directory(settings: dict | None = None) -> str:
     settings = settings or load_settings()
     raw = (settings.get("directory") or "").strip()
     return raw if raw else default_directory()
+
+
+def migrate_archives() -> int:
+    """把旧默认位置（共享区）里的归档搬进新的默认位置，返回搬动个数。
+
+    只搬 ``ARCHIVE_PREFIX-*.tar.gz``，不碰别的文件 —— 那个共享目录整块由本应用
+    拥有，但保守一点没有坏处。遇到同名文件就跳过：新的那份是后来生成的，不能让
+    旧文件把它覆盖掉。
+
+    搬完把空掉的旧目录删掉。删不掉（还有别的文件）就留着，不报错 —— 一个历史
+    目录不该让启动流程失败。
+
+    搬完再统一收紧权限，这一步**每次都做**：26.12.29 那一版搬归档时还没 chmod，
+    现场因此留下 644 的 tar.gz；只在新搬那一次 chmod 的话它们永远不会被动到。
+    """
+    moved = _move_legacy_archives()
+    _tighten_archive_modes()
+    return moved
+
+
+def _move_legacy_archives() -> int:
+    legacy = legacy_share_directory()
+    if not legacy or not os.path.isdir(legacy):
+        return 0
+    target = resolve_directory({"directory": ""})
+    if os.path.abspath(legacy) == os.path.abspath(target):
+        return 0
+    try:
+        os.makedirs(target, exist_ok=True)
+    except OSError:
+        return 0
+    moved = 0
+    for path in glob.glob(os.path.join(legacy, f"{ARCHIVE_PREFIX}-*.tar.gz")):
+        name = os.path.basename(path)
+        dest = os.path.join(target, name)
+        if os.path.exists(dest):
+            continue
+        try:
+            os.replace(path, dest)
+            moved += 1
+        except OSError:
+            try:
+                shutil.copy2(path, dest)
+                os.unlink(path)
+                moved += 1
+            except OSError:
+                continue
+    if moved:
+        # 旧目录整棵（含 fn-fail2ban 这一层）在搬空后应当一起消失，
+        # 否则「应用文件」里会一直挂着一个空目录。
+        for candidate in (legacy, os.path.dirname(legacy)):
+            try:
+                os.rmdir(candidate)
+            except OSError:
+                break
+
+    return moved
+
+
+def _tighten_archive_modes() -> None:
+    """把当前备份目录里的归档统一成 600。
+
+    归档里有 prefs（含 updateToken 字段）与托管配置，tarfile 按 0666&~umask 建
+    文件，不显式收紧就是 644。每次启动都过一遍，历史遗留也跟着修好。
+    """
+    directory = resolve_directory({"directory": ""})
+    for path in glob.glob(os.path.join(directory, f"{ARCHIVE_PREFIX}-*.tar.gz")):
+        try:
+            if stat.S_IMODE(os.stat(path).st_mode) == 0o600:
+                continue
+        except OSError:
+            continue
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
 
 def list_locations(roots: list[str] | None = None) -> list[dict]:
@@ -239,6 +401,14 @@ def create_backup(reason: str = "manual") -> dict:
         except OSError:
             pass
         raise
+
+    # 归档里有 prefs（含 updateToken 字段）与托管配置。tarfile 按 0666&~umask
+    # 建文件，不改的话是 0644 —— 与目录 0700 摆在一起自相矛盾，而且一旦归档
+    # 落在用户可读的共享区就等于把配置公开。显式收紧，不依赖 umask。
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
     removed = prune(settings)
     size = os.path.getsize(path)
