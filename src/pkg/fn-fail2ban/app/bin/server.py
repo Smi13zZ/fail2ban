@@ -1273,11 +1273,6 @@ def h_notifications_events(handler, params, body):
     return {"events": notify.list_events(since=since, limit=50)}
 
 
-def h_notifications_clear(handler, params, body):
-    notify.clear_events()
-    return {"ok": True}
-
-
 def h_backup_get(handler, params, body):
     settings = backup.load_settings()
     return {
@@ -1528,7 +1523,6 @@ ROUTES = [
     ("GET", re.compile(r"^/api/notifications/events$"), h_notifications_events, False),
     ("GET", re.compile(r"^/api/notifications/deliveries$"), h_deliveries, False),
     ("POST", re.compile(r"^/api/notifications/deliveries/clear$"), h_deliveries_clear, False),
-    ("POST", re.compile(r"^/api/notifications/events/clear$"), h_notifications_clear, False),
 
     ("GET", re.compile(r"^/api/backup$"), h_backup_get, False),
     ("PUT", re.compile(r"^/api/backup$"), h_backup_put, False),

@@ -1498,7 +1498,10 @@ details.raw pre {
   position: fixed;
   right: 16px;
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  z-index: 90;
+  /* 提示要能盖过升级遮罩（.upoverlay 是 95）与首屏（.boot 也是 95）：
+     现在靠「发提示的代码排在 closeUpOverlay() 之后」维持，那是隐式约束。
+     提到 100 之后，任何「遮罩还在、但要告诉用户一件事」都不用再推敲顺序。 */
+  z-index: 100;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1518,8 +1521,17 @@ details.raw pre {
   overflow-wrap: anywhere;
   pointer-events: auto;
   animation: f2b-toast-in .16s ease;
+  line-height: 1.5;
+  font-weight: 500;
 }
 .toast.err { border-color: var(--danger); color: var(--danger); }
+/* 提醒只染边框与底色，文字仍用 --text：warn 在四款里只有这里用得最多
+   （124 条里 28 条），不区分出来的话和普通提示完全看不出差别。 */
+.toast.warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 7%, var(--card));
+}
+/* .toast.ok 故意不写样式：成功提示是正常流程，不该描彩边。 */
 
 @keyframes f2b-toast-in {
   from { opacity: 0; transform: translateY(6px); }

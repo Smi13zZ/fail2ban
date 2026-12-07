@@ -6,7 +6,7 @@
 
   /* ------------------------------------------------------- i18n 桥接 */
 
-  // i18n.js 先于本文件加载，提供 I18N.t / tLine。这里做一层薄包装：
+  // i18n.js 先于本文件加载，提供 I18N.t。这里做一层薄包装：
   // 1) 缺少 I18N 时不留白（返回 key 名的兜底由 I18N 自己负责）；
   // 2) 统一从 I18N 取，绝不在本文件缓存语言值，切语言后才即时生效。
   var I18N_ = window.I18N || null;
@@ -15,21 +15,36 @@
     return I18N_ ? I18N_.t(key, params) : key;
   }
 
-  // 拼接行的整句模板：命中返回成品译文，未命中返回空串由调用方兜底。
-  function tLine(fragments, values) {
-    return I18N_ ? I18N_.tLine(fragments, values) : '';
-  }
-
   function currentLang() {
     return I18N_ ? I18N_.currentLang() : 'zh';
   }
 
-  // 后端返回的 message / error 是中文。中文界面原样显示；
-  // 英文界面不能把中文漏出去，改用本地模板（没有就退到通用兜底）。
+  // 后端返回的 message / error 是中文。中文界面用「动作 + 原因」；
+  // 英文界面不能把中文漏出去，只用本地模板。
+  //
+  // 以前中文界面直接 return err.message，于是 41 处调用点补的 fallbackKey
+  // 在中文下全被原话顶掉，用户看到的还是「重启失败: ...」这种没有对象的句子。
+  // 现在：给了 fallbackKey 就把原话填进 {detail}，前缀（保存失败 / 删除失败…）
+  // 一定会出现；没给就退回通用的 err.generic，行为跟以前一致。
   function localizeErr(err, fallbackKey, params) {
-    var fallback = t(fallbackKey || 'err.generic', params);
-    if (currentLang() !== 'en') return (err && err.message) || fallback;
-    if (err && err.status) return t('err.httpStatus', { code: err.status });
+    var detail = (err && err.message) || '';
+    var p = params || {};
+    /* 注意：i18n 的 t() 对缺失的占位符会原样保留 `{detail}`，
+       所以这里必须显式给一个值（哪怕是空串），不能靠省略。 */
+    if (p.detail === undefined) p.detail = detail;
+    var fallback = t(fallbackKey || 'err.generic', p);
+    if (currentLang() !== 'en') {
+      /* 没给 fallbackKey：保持老行为（原话优先），避免影响未改造的调用点 */
+      if (!fallbackKey) return detail || fallback;
+      /* 给了 fallbackKey：模板里已经含 {detail}，直接用它，前缀不会丢 */
+      return fallback;
+    }
+    /* 英文界面：有 HTTP 状态码时带上码，但原因仍要写清，不能只剩「Operation failed」 */
+    if (err && err.status) {
+      return detail
+        ? t('err.httpStatusWithDetail', { code: err.status, detail: detail })
+        : t('err.httpStatus', { code: err.status });
+    }
     return fallback;
   }
 
@@ -314,7 +329,28 @@
     });
   }
 
-  function toast(message, kind, ms) {
+  /* 停留时长按「读得完」算，不按「成功/失败」算。
+     200ms/字 = 300 字/分的保守阅读速度；base 保证短句也有基本可读时间；
+     封顶 9 秒 —— 再长就不该靠一闪而过的提示，要留在页面上。
+
+     原先这里是 `ms || (kind === 'err' ? 6000 : 3200)`，另有 29 处调用点各自
+     手写毫秒值（散成 9 种：1600/2400/4000/4200/5000/6000/7000/8000/9000），
+     同一个「更新完成」一处给 4 秒、一处给 6 秒。现在统一走这个函数，
+     调用点只在确实需要时传一个档位名（见 dwellMs 的 tier），不再写字面数字。 */
+  function dwellMs(message, kind, tier) {
+    var n = String(message || '').length;
+    var base = kind === 'err' ? 3200 : 2600;
+    var ms = Math.min(9000, Math.max(base, n * 200));
+    /* flash：用户不需要读的确认（切主题、切语言），压到最短 */
+    if (tier === 'flash') return Math.min(ms, 1600);
+    /* quiet：不需要行动的一句（「已在白名单里」「已是最新」），不超过 3 秒 */
+    if (tier === 'quiet') return Math.min(ms, 3000);
+    /* long：需要用户据此处理（失败、恢复后重载失败），至少 8 秒 */
+    if (tier === 'long') return Math.max(ms, 8000);
+    return ms;
+  }
+
+  function toast(message, kind, tier) {
     var host = $('#toastHost');
     var node = document.createElement('div');
     node.className = 'toast ' + (kind || '');
@@ -325,7 +361,7 @@
       node.style.transform = 'translateX(18px)';
       node.style.transition = 'all .18s';
       setTimeout(function () { node.remove(); }, 200);
-    }, ms || (kind === 'err' ? 6000 : 3200));
+    }, dwellMs(message, kind, tier));
   }
 
   function busy(button, on) {
@@ -699,7 +735,7 @@
         try { sessionStorage.removeItem('f2b-upgrading'); } catch (e) { /* ignore */ }
         if (outcome === 'succeeded') {
           var v = now || (prog && prog.current) || '';
-          toast(t('update.done', { v: v }), 'ok', 4000);
+          toast(t('update.done', { v: v }), 'ok');
         }
         return;
       }
@@ -808,7 +844,7 @@
     Promise.all(tasks).then(function () {
       if (state.view === 'settings' && state.setTab === id) renderSettings();
     }).catch(function (err) {
-      if (state.view === 'settings' && state.setTab === id) toast(localizeErr(err), 'err');
+      if (state.view === 'settings' && state.setTab === id) toast(localizeErr(err, 'err.switchSectionFailed', { detail: err && err.message }), 'err');
     });
   }
 
@@ -822,7 +858,7 @@
     if (id === 'list') {
       loadFnkBlacklist().then(function () {
         if (state.view === 'fnknock' && state.fnkTab === 'list') renderFnknock();
-      }).catch(function (err) { toast(localizeErr(err), 'err'); });
+      }).catch(function (err) { toast(localizeErr(err, 'err.switchSectionFailed', { detail: err && err.message }), 'err'); });
     }
   }
 
@@ -972,7 +1008,7 @@
       // 页面数据没取到也要把已经拿到的服务状态画出来，否则一片空白
       render();
       updateBadge();
-      toast(localizeErr(err), 'err');
+      toast(localizeErr(err, 'err.loadFailed', { detail: err && err.message }), 'err');
     }).then(release, release);
   }
 
@@ -1451,7 +1487,7 @@
       if (!$('#drawer').classList.contains('open')) return;
       if (drawerCtx.jailLog !== name) return;
       $('#drawerBody').innerHTML = '<div class="banner danger"><div class="banner-body">' +
-        ("<strong>" + t('jail.logFailedTitle') + "</strong>") + esc(localizeErr(err)) + '</div></div>' +
+        ("<strong>" + t('jail.logFailedTitle') + "</strong>") + esc(localizeErr(err, 'err.loadFailed', { detail: err && err.message })) + '</div></div>' +
         ("<div class=\"help\">" + t('jail.logFailedHelp1')) +
         (t('jail.logFailedHelp2') + "</div>");
     });
@@ -1948,7 +1984,7 @@
       state.filterData = data;
       if (state.view === 'filters' && state.filterSel === name) renderFilters();
     }).catch(function (err) {
-      toast(localizeErr(err), 'err');
+      toast(localizeErr(err, 'err.loadFailed', { detail: err && err.message }), 'err');
     });
   }
 
@@ -2276,7 +2312,7 @@
     var added = addIgnoreIp(raw);
     if (ipInput) { ipInput.value = ''; ipInput.focus(); }
     renderIgnoreIpList();
-    if (!added) toast(t('err.dupIgnoreIp'), 'warn', 2400);
+    if (!added) toast(t('err.dupIgnoreIp'), 'warn', 'quiet');
   }
 
   function renderIgnoreIpList() {
@@ -2306,7 +2342,7 @@
     }
     var next = parsed[0];
     var dup = items.some(function (item, i) { return i !== index && item === next; });
-    if (dup) { toast(t('err.dupIgnoreIp'), 'warn', 2400); return; }
+    if (dup) { toast(t('err.dupIgnoreIp'), 'warn', 'quiet'); return; }
     items[index] = next;
     state.ignoreIpEdit = null;
     renderIgnoreIpList();
@@ -3235,7 +3271,7 @@
         restartBrowserNotify();
         return refresh();
       })
-      .catch(function (err) { toast(localizeErr(err), 'err'); })
+      .catch(function (err) { toast(localizeErr(err, 'err.saveFailed', { detail: err && err.message }), 'err'); })
       .finally(function () { busy(button, false); });
   }
 
@@ -3530,7 +3566,7 @@
               toast(t('stor.busy'), 'warn');
               return null;
             }
-            toast(localizeErr({ message: result.detail }), 'err');
+            toast(localizeErr({ message: result.detail }, 'err.cleanFailed', { detail: result.detail }), 'err');
             return refresh();
           }
           // 后端顺手带回了清理后的最新报告，省一次往返
@@ -3538,14 +3574,14 @@
           var freed = Number(result && result.freed) || 0;
           var removed = Number(result && result.removed) || 0;
           if (!freed && !removed) toast(t('stor.cleanedNothing'), 'ok');
-          else toast(t('stor.cleaned', { size: fmtSize(freed), removed: removed }), 'ok', 5000);
+          else toast(t('stor.cleaned', { size: fmtSize(freed), removed: removed }), 'ok');
           // detail 只放失败的路径，不当文案用
-          if (result && result.detail) toast(t('stor.cleanFailed', { detail: result.detail }), 'warn', 8000);
+          if (result && result.detail) toast(t('stor.cleanFailed', { detail: result.detail }), 'warn', 'long');
           return refresh();
         })
         .catch(function (err) {
           if (err && err.status === 409) { toast(t('stor.busy'), 'warn'); return; }
-          toast(localizeErr(err), 'err');
+          toast(localizeErr(err, 'err.cleanFailed', { detail: err && err.message }), 'err');
         })
         .finally(function () { busy(button, false); });
     });
@@ -3953,16 +3989,16 @@
         paintUpdateDot();
         paintUpdateBanner();
         if (force && info && info.has_update) {
-          toast(t('update.foundToast', { version: info.latest }), 'ok', 4000);
+          toast(t('update.foundToast', { version: info.latest }), 'ok');
         } else if (force && info && info.ok !== false) {
-          toast(t('update.toastUpToDate'), 'ok', 2400);
+          toast(t('update.toastUpToDate'), 'ok', 'quiet');
         }
         return info;
       })
       .catch(function (err) {
         state.update.lastFailAt = Date.now();
         if (inSettingsTab('update')) {
-          toast(t('update.failed', { detail: localizeErr(err) }), 'err', 6000);
+          toast(t('update.failed', { detail: localizeErr(err, 'err.checkUpdateFailed', { detail: err && err.message }) }), 'err');
         }
         return null;
       })
@@ -4309,7 +4345,7 @@
     closeUpOverlay();
     try { sessionStorage.removeItem('f2b-upgrading'); } catch (e) { /* ignore */ }
     if (now && now !== before) {
-      toast(t('update.done', { v: now }), 'ok', 6000);
+      toast(t('update.done', { v: now }), 'ok');
     }
     refresh(false);
   }
@@ -4623,20 +4659,34 @@
     return '';
   }
 
+  /* 展开状态按「日期+时间+消息前 40 字」记，不按行号：
+     日志每 5 秒自动刷新一次，行号会整体前移，按行号记会让展开状态
+     挂到别的行上去。用内容前缀做键，刷新后同一行仍是展开的。 */
+  var expandedLogs = {};
+
+  function logKey(parts) {
+    return parts.date + ' ' + parts.time + ' ' + parts.message.slice(0, 40);
+  }
+
   function logLineHtml(line) {
     var level = logLevelOf(line);
     var parts = splitLogLine(line);
     var message = parts.message;
     var truncated = message.length > LOG_SUMMARY_MAX;
-    var shown = truncated ? message.slice(0, LOG_SUMMARY_MAX) + '…' : message;
+    var key = truncated ? logKey(parts) : '';
+    var isOpen = !!(truncated && expandedLogs[key]);
+    var shown = truncated && !isOpen
+      ? message.slice(0, LOG_SUMMARY_MAX) + '…'
+      : message;
     return '<div class="logline ' + logRowClass(level) + '">' +
       '<span class="t"><span class="d">' + esc(parts.date) + '</span>' +
       '<span class="h">' + esc(parts.time) + '</span></span>' +
       '<span class="m">' + esc(shown) +
       (truncated
-        // 全文放 title：悬停就能读完，不用为了看一眼把页面撑爆
+        // 全文同时放在 title：不点也能悬停读完；点了就地展开/收起。
         ? '<button type="button" class="log-more" title="' + esc(message) + '"' +
-          ' data-act="log-more">' + t('log.expand') + '</button>'
+          ' data-act="log-more" data-log-key="' + esc(key) + '">' +
+          t(isOpen ? 'log.collapse' : 'log.expand') + '</button>'
         : '') +
       '</span></div>';
   }
@@ -4816,7 +4866,7 @@
       state.fnkBlacklist = data;
     }).catch(function (err) {
       // 对端未安装 / 未配置时不应影响整页渲染
-      state.fnkBlacklist = { error: localizeErr(err), page: opts.page, limit: opts.limit };
+      state.fnkBlacklist = { error: localizeErr(err, 'err.loadFailed', { detail: err && err.message }), page: opts.page, limit: opts.limit };
     });
   }
 
@@ -5148,7 +5198,7 @@
         return loadFnkBlacklist();
       })
       .then(function () { if (state.view === 'fnknock') renderFnknock(); })
-      .catch(function (err) { toast(localizeErr(err), 'err', 8000); })
+      .catch(function (err) { toast(localizeErr(err, 'err.saveFailed', { detail: err && err.message }), 'err', 'long'); })
       .finally(function () { busy(button, false); });
   }
 
@@ -5157,11 +5207,11 @@
     api('fnknock/test', { method: 'POST', body: { settings: draftFnknockSettings() } })
       .then(function (data) {
         toast(t('fnk.connected', { url: data.baseUrl, header: data.authHeader,
-          n: (data.total || 0) }), 'ok', 6000);
+          n: (data.total || 0) }), 'ok');
         return api('fnknock').then(function (d) { state.fnknock = d; });
       })
       .then(function () { if (state.view === 'fnknock') renderFnknock(); })
-      .catch(function (err) { toast(localizeErr(err), 'err', 9000); })
+      .catch(function (err) { toast(localizeErr(err, 'err.testPushFailed', { detail: err && err.message }), 'err', 'long'); })
       .finally(function () { busy(button, false); });
   }
 
@@ -5169,14 +5219,14 @@
     busy(button, true);
     api('fnknock/sync', { method: 'POST', body: payload })
       .then(function (data) {
-        toast(localizeMsg(data.message, 'common.completed'), 'ok', 5000);
+        toast(localizeMsg(data.message, 'common.completed'), 'ok');
         return Promise.all([
           api('fnknock').then(function (d) { state.fnknock = d; }),
           loadFnkBlacklist()
         ]);
       })
       .then(function () { if (state.view === 'fnknock') renderFnknock(); })
-      .catch(function (err) { toast(localizeErr(err), 'err', 9000); })
+      .catch(function (err) { toast(localizeErr(err, 'err.syncFailed', { detail: err && err.message }), 'err', 'long'); })
       .finally(function () { busy(button, false); });
   }
 
@@ -5282,7 +5332,7 @@
       toast(localizeMsg(data.message, 'common.completed'), 'ok');
       return refresh();
     }).catch(function (err) {
-      toast(localizeErr(err), 'err');
+      toast(localizeErr(err, 'err.runFailed', { detail: err && err.message }), 'err');
     }).finally(function () { busy(button, false); });
   }
 
@@ -5356,6 +5406,23 @@
 
     if (act === 'drawer-close') { closeDrawer(); return; }
 
+    /* --- 日志「展开/收起」------------------------------------------------- */
+    /* renderLogs 的滚动补偿是按「新行从顶上顶进来」设计的：
+       展开一行会让 scrollHeight 变大，那套补偿会把刚展开的行顶出可视区。
+       所以这里先记住位置，用 resetScroll=true 丢掉补偿，重绘后再钉回原处。 */
+    if (act === 'log-more') {
+      var logKeyVal = trigger.dataset.logKey;
+      if (logKeyVal) {
+        var boxBefore = document.querySelector('.card.flush.log-view');
+        var keepTop = boxBefore ? boxBefore.scrollTop : 0;
+        expandedLogs[logKeyVal] = !expandedLogs[logKeyVal];
+        renderLogs(true);
+        var boxAfter = document.querySelector('.card.flush.log-view');
+        if (boxAfter) boxAfter.scrollTop = keepTop;
+      }
+      return;
+    }
+
     /* --- 设置页标签条 --------------------------------------------------- */
 
     // 标签按钮自带 data-set-tab，不走 data-act；这里兜一层是为了键盘/未来扩展
@@ -5425,7 +5492,7 @@
         return api('install', { method: 'POST', body: {} }).then(function (data) {
           toast(localizeMsg(data.message, 'dash.installDone'), 'ok');
           return refresh();
-        }).catch(function (err) { toast(localizeErr(err), 'err', 9000); })
+        }).catch(function (err) { toast(localizeErr(err, 'err.runFailed', { detail: err && err.message }), 'err', 'long'); })
           .finally(function () { busy(trigger, false); });
       });
       return;
@@ -5433,8 +5500,6 @@
 
     if (act === 'svc') { doService(trigger.dataset.svc, trigger); return; }
     if (act === 'refresh') { refresh(true); return; }
-    if (act === 'reload-config') { doService('reload', trigger); return; }
-
     if (act === 'fnk-save') { saveFnknock(trigger); return; }
     if (act === 'fnk-test') { testFnknock(trigger); return; }
     if (act === 'fnk-reload') {
@@ -5461,7 +5526,7 @@
           toast(t('fnk.logCleared'), 'ok');
           if (state.view === 'fnknock') renderFnknock();
         })
-        .catch(function (err) { toast(localizeErr(err), 'err'); });
+        .catch(function (err) { toast(localizeErr(err, 'err.clearFailed', { detail: err && err.message }), 'err'); });
       return;
     }
 
@@ -5485,7 +5550,7 @@
           if (data.reloadError) toast(t('err.reloadFailedPrefix') + data.reloadError, 'err');
           closeDrawer();
           return refresh();
-        }).catch(function (err) { toast(localizeErr(err), 'err'); })
+        }).catch(function (err) { toast(localizeErr(err, 'err.saveFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5502,7 +5567,7 @@
           toast((t('jail.createdPrefix') + " ") + newName, 'ok');
           closeDrawer();
           return refresh();
-        }).catch(function (err) { toast(localizeErr(err), 'err'); })
+        }).catch(function (err) { toast(localizeErr(err, 'err.createFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5514,7 +5579,7 @@
         busy(trigger, true);
         return api('jails/' + encodeURIComponent(name), { method: 'DELETE', body: { reload: reloadFlag() } })
           .then(function () { toast(t('jail.unmanaged'), 'ok'); closeDrawer(); return refresh(); })
-          .catch(function (err) { toast(localizeErr(err), 'err'); })
+          .catch(function (err) { toast(localizeErr(err, 'err.saveFailed', { detail: err && err.message }), 'err'); })
           .finally(function () { busy(trigger, false); });
       });
       return;
@@ -5528,7 +5593,7 @@
       }).then(function (data) {
         toast(localizeMsg(data.message, 'common.done'), 'ok');
         return refresh();
-      }).catch(function (err) { toast(localizeErr(err), 'err'); })
+      }).catch(function (err) { toast(localizeErr(err, 'err.runFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5542,7 +5607,7 @@
       busy(trigger, true);
       api('jails/' + encodeURIComponent(name) + '/actions', { method: 'POST', body: { action: 'ban', ip: value } })
         .then(function (data) { toast(localizeMsg(data.message, 'ban.banned'), 'ok'); if (input) input.value = ''; return refresh(); })
-        .catch(function (err) { toast(localizeErr(err), 'err'); })
+        .catch(function (err) { toast(localizeErr(err, 'err.banFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5551,7 +5616,7 @@
       busy(trigger, true);
       api('jails/' + encodeURIComponent(name) + '/actions', { method: 'POST', body: { action: 'unban', ip: ip } })
         .then(function (data) { toast(localizeMsg(data.message, 'ban.unbanned'), 'ok'); return refresh(); })
-        .catch(function (err) { toast(localizeErr(err), 'err'); })
+        .catch(function (err) { toast(localizeErr(err, 'err.unbanFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5563,7 +5628,7 @@
         busy(trigger, true);
         return api('jails/' + encodeURIComponent(name) + '/actions', { method: 'POST', body: { action: 'unban-all' } })
           .then(function (data) { toast(localizeMsg(data.message, 'ban.unbanAllDone'), 'ok'); return refresh(); })
-          .catch(function (err) { toast(localizeErr(err), 'err'); })
+          .catch(function (err) { toast(localizeErr(err, 'err.unbanFailed', { detail: err && err.message }), 'err'); })
           .finally(function () { busy(trigger, false); });
       });
       return;
@@ -5583,7 +5648,7 @@
           })).then(function () {
             toast((t('ban.unbanned') + " ") + ip, 'ok');
             return refresh();
-          }).catch(function (err) { toast(localizeErr(err), 'err'); })
+          }).catch(function (err) { toast(localizeErr(err, 'err.unbanFailed', { detail: err && err.message }), 'err'); })
             .finally(function () { busy(trigger, false); });
         });
       return;
@@ -5615,15 +5680,15 @@
               return api('jails/' + encodeURIComponent(jail) + '/actions',
                 { method: 'POST', body: { action: 'unban', ip: targetIp } });
             })).then(function () { done++; })
-              .catch(function (err) { failed.push(targetIp + t('common.colon') + localizeErr(err)); });
+              .catch(function (err) { failed.push(targetIp + t('common.colon') + localizeErr(err, 'err.unbanFailed', { detail: err && err.message })); });
           });
         });
         return queue.then(function () {
           if (failed.length) {
             toast(t('ban.unbannedPartial', { done: done, failed: failed.length }) +
-              failed.slice(0, 3).join(t('common.semi')) + (failed.length > 3 ? ' …' : ''), 'warn', 8000);
+              failed.slice(0, 3).join(t('common.semi')) + (failed.length > 3 ? ' …' : ''), 'warn', 'long');
           } else {
-            toast(t('ban.unbannedCount', { n: done }), 'ok', 4000);
+            toast(t('ban.unbannedCount', { n: done }), 'ok');
           }
           state.bans.selected = {};
           return refresh();
@@ -5665,7 +5730,7 @@
         })).then(function () {
           toast(t('ban.unbannedAllJails', { n: allJails.length }), 'ok');
           return refresh();
-        }).catch(function (err) { toast(localizeErr(err), 'err'); })
+        }).catch(function (err) { toast(localizeErr(err, 'err.unbanFailed', { detail: err && err.message }), 'err'); })
           .finally(function () { busy(trigger, false); });
       });
       return;
@@ -5676,28 +5741,7 @@
       return;
     }
 
-    if (act === 'notif-clear') {
-      api('notifications/events/clear', { method: 'POST', body: {} })
-        .then(function () { toast(t('notify.historyCleared'), 'ok'); return refresh(); })
-        .catch(function (err) { toast(localizeErr(err), 'err'); });
-      return;
-    }
-
     /* --- 通知事件开关 --------------------------------------------------- */
-
-    if (act === 'event-toggle') {
-      var evKey = trigger.dataset.key;
-      var settings = state.notifications && state.notifications.settings;
-      if (!evKey || !settings || !settings.events) return;
-      // 点到的是开关本身时，onToggle 已经翻过值了，这里不要再翻回去
-      if (event.target.closest('[data-toggle-notif]')) {
-        if (inSettingsTab('notify')) renderSettings();
-        return;
-      }
-      settings.events[evKey] = !settings.events[evKey];
-      if (inSettingsTab('notify')) renderSettings();
-      return;
-    }
 
     /* --- 投递记录 ------------------------------------------------------- */
 
@@ -5735,7 +5779,7 @@
             return loadDeliveries();
           })
           .then(function () { if (inSettingsTab('notify')) renderSettings(); })
-          .catch(function (err) { toast(localizeErr(err), 'err'); })
+          .catch(function (err) { toast(localizeErr(err, 'err.clearFailed', { detail: err && err.message }), 'err'); })
           .finally(function () { busy(trigger, false); });
       });
       return;
@@ -5825,7 +5869,7 @@
           });
           toast(t('notify.testOk', { name: name }), 'ok');
         })
-        .catch(function (err) { toast(localizeErr(err), 'err', 7000); })
+        .catch(function (err) { toast(localizeErr(err, 'err.testPushFailed', { detail: err && err.message }), 'err', 'long'); })
         .finally(function () {
           state.notifications.testing = '';
           busy(trigger, false);
@@ -5872,7 +5916,7 @@
         if (data.reloadError) toast(t('err.reloadFailedPrefix') + data.reloadError, 'err');
         closeDrawer();
         return refresh().then(function () { openFilter(ftName); });
-      }).catch(function (err) { toast(localizeErr(err), 'err', 8000); })
+      }).catch(function (err) { toast(localizeErr(err, 'err.createFailed', { detail: err && err.message }), 'err', 'long'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5890,7 +5934,7 @@
         toast(data.reloaded ? t('filter.savedReloaded') : t('filter.saved'), data.reloadError ? 'warn' : 'ok');
         if (data.reloadError) toast(t('err.reloadFailedPrefix') + data.reloadError, 'err');
         return openFilter(name);
-      }).catch(function (err) { toast(localizeErr(err), 'err'); })
+      }).catch(function (err) { toast(localizeErr(err, 'err.saveFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5903,7 +5947,7 @@
           busy(trigger, true);
           return api('filters/' + encodeURIComponent(name), { method: 'DELETE', body: { reload: reloadFlag() } })
             .then(function () { toast(t('filter.deleted'), 'ok'); return openFilter(name); })
-            .catch(function (err) { toast(localizeErr(err), 'err'); })
+            .catch(function (err) { toast(localizeErr(err, 'err.deleteFailed', { detail: err && err.message }), 'err'); })
             .finally(function () { busy(trigger, false); });
         });
       return;
@@ -5925,7 +5969,7 @@
           toast(data.reloaded ? t('set.savedReloaded') : t('jail.saved'), data.reloadError ? 'warn' : 'ok');
           if (data.reloadError) toast(t('err.reloadFailedPrefix') + data.reloadError, 'err');
           return refresh();
-        }).catch(function (err) { toast(localizeErr(err), 'err'); })
+        }).catch(function (err) { toast(localizeErr(err, 'err.saveFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5940,7 +5984,7 @@
           toast(t('set.backupSaved'), 'ok');
           return refresh();
         })
-        .catch(function (err) { toast(localizeErr(err), 'err'); })
+        .catch(function (err) { toast(localizeErr(err, 'err.saveFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5949,10 +5993,10 @@
       busy(trigger, true);
       api('backup/run', { method: 'POST', body: {} })
         .then(function (data) {
-          toast(t('set.backupCreatedPrefix') + data.name, 'ok', 5000);
+          toast(t('set.backupCreatedPrefix') + data.name, 'ok');
           return refresh();
         })
-        .catch(function (err) { toast(localizeErr(err), 'err', 8000); })
+        .catch(function (err) { toast(localizeErr(err, 'err.runFailed', { detail: err && err.message }), 'err', 'long'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5972,10 +6016,10 @@
           document.body.appendChild(link);
           link.click();
           link.remove();
-          toast(t('set.backupCreatedPrefix') + name, 'ok', 5000);
+          toast(t('set.backupCreatedPrefix') + name, 'ok');
           return refresh();
         })
-        .catch(function (err) { toast(localizeErr(err), 'err', 8000); })
+        .catch(function (err) { toast(localizeErr(err, 'err.exportFailed', { detail: err && err.message }), 'err', 'long'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -5987,7 +6031,7 @@
           if (!yes) return;
           return api('backup/delete', { method: 'POST', body: { name: name } })
             .then(function () { toast(t('set.backupDeleted'), 'ok'); return refresh(); })
-            .catch(function (err) { toast(localizeErr(err), 'err'); });
+            .catch(function (err) { toast(localizeErr(err, 'err.deleteFailed', { detail: err && err.message }), 'err'); });
         });
       return;
     }
@@ -6001,9 +6045,9 @@
         busy(trigger, true);
         return api('backup/restore', { method: 'POST', body: { name: name } })
           .then(function (data) {
-            toast(t('set.backupRestoreDone'), 'ok', 5000);
+            toast(t('set.backupRestoreDone'), 'ok');
             if (data && data.reload && data.reload.ok === false) {
-              toast(t('set.backupRestoreReloadFailed') + (data.reload.error || ''), 'warn', 9000);
+              toast(t('set.backupRestoreReloadFailed') + (data.reload.error || ''), 'warn', 'long');
             }
             // 配置换了，缓存里那些按旧配置渲染的数据全部作废
             state.settings = null;
@@ -6013,7 +6057,7 @@
             state.overview = null;
             return refresh();
           })
-          .catch(function (err) { toast(localizeErr(err), 'err', 9000); })
+          .catch(function (err) { toast(localizeErr(err, 'err.restoreFailed', { detail: err && err.message }), 'err', 'long'); })
           .finally(function () { busy(trigger, false); });
       });
       return;
@@ -6043,7 +6087,7 @@
         applyLangPref(data.prefs.lang);
         toast(t('set.prefsSaved'), 'ok');
         render();
-      }).catch(function (err) { toast(localizeErr(err), 'err'); })
+      }).catch(function (err) { toast(localizeErr(err, 'err.saveFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -6053,7 +6097,7 @@
       api('storage').then(function (d) {
         state.storage = d;
         renderSettings();
-      }).catch(function (err) { toast(localizeErr(err), 'err'); })
+      }).catch(function (err) { toast(localizeErr(err, 'err.loadFailed', { detail: err && err.message }), 'err'); })
         .finally(function () { busy(trigger, false); });
       return;
     }
@@ -6146,7 +6190,7 @@
           if (!granted) return;
           target[leaf] = true;
           setSwitch(notifTrack, true);
-          toast(t('jail.toggleOnHint'), 'warn', 4200);
+          toast(t('jail.toggleOnHint'), 'warn');
         });
         return;
       }
@@ -6240,7 +6284,7 @@
       renderBans();
       loadBanStatus(state.bans.jail).then(function () {
         if (state.view === 'bans') renderBans();
-      }).catch(function (err) { toast(localizeErr(err), 'err'); });
+      }).catch(function (err) { toast(localizeErr(err, 'err.exportFailed', { detail: err && err.message }), 'err'); });
       return;
     }
     if (event.target.id === 'logLines') {
@@ -6542,7 +6586,7 @@
       var order = ['auto', 'dark', 'light'];
       var next = order[(order.indexOf(currentTheme()) + 1) % order.length];
       applyTheme(next);
-      toast(t('common.themeSuffix') + THEME_LABELS[next], 'ok', 1600);
+      toast(t('common.themeSuffix') + THEME_LABELS[next], 'ok', 'flash');
       if (state.prefs) {
         state.prefs.theme = next;
         api('prefs', { method: 'PUT', body: { prefs: { theme: next } } }).catch(function () {});
@@ -6555,7 +6599,7 @@
       var next = I18N.currentLang() === 'zh' ? 'en' : 'zh';
       I18N.setLang(next);
       repaintForLang();
-      toast(t('common.langSwitchToast'), 'ok', 1600);
+      toast(t('common.langSwitchToast'), 'ok', 'flash');
     });
   }
 

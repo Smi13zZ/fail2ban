@@ -5,14 +5,10 @@
  *
  * 对外 API
  *   I18N.t(key, params)                 查表 + {name} 占位替换；查不到返回 key 并 console.warn 一次
- *   I18N.keyOf(中文原文)                 按字符串原文取 key，失败返回 ''
- *   I18N.tplOf([片段…])                  拼接片段数组 -> { key, params } 或 null
- *   I18N.tLine([片段…], [值…])           拼接片段 + 值 -> 成品译文
  *   I18N.setLang('zh'|'en')             写 localStorage['f2b-lang'] 并依次调用重绘回调
  *   I18N.currentLang()                  当前语言，默认 'zh'
  *   I18N.onLangChange(fn)               注册重绘回调，返回反注册函数
  *   I18N.has(key)                       key 是否存在（含空串译文）
- *   I18N.SRC2KEY / SRC2KEY_ALT / LINE_TPL / DICT
  *
  * 覆盖：app.js 里的全部界面文案（代码中中文 0 处）。1020 个 key，zh 与 en 一一对应。
  */
@@ -464,7 +460,6 @@
     "notify.enablePushHelp": "关闭后既不推送，也不做后台巡检",
     "notify.eventsTitle": "通知事件",
     "notify.hint": "新封禁与服务异常可推送到 IM 机器人，也可用浏览器桌面通知提醒",
-    "notify.historyCleared": "已清空通知记录",
     "notify.historyEmpty": "暂无记录。",
     "notify.historyEmptyOff": "启用通知后开始记录事件。",
     "notify.historyEmptyOn": "事件发生时将在这里显示。",
@@ -870,6 +865,7 @@
     "log.autoRefresh": "每 5 秒自动刷新",
     "log.autoRefreshShort": "自动刷新",
     "log.expand": "展开",
+    "log.collapse": "收起",
     "log.levelAll": "全部",
     "log.levelBan": "封禁",
     "log.levelUnban": "解封",
@@ -1000,8 +996,23 @@
     "err.fillIpOrCidr": "请先填写 IP 或网段",
     "err.fillJailName": "请填写 Jail 名称",
     "err.generic": "操作失败",
+    "err.switchSectionFailed": "切换分区失败：{detail}",
+    "err.checkUpdateFailed": "检查更新失败：{detail}",
+    "err.cleanFailed": "清理失败：{detail}",
+    "err.syncFailed": "同步失败：{detail}",
+    "err.createFailed": "创建失败：{detail}",
+    "err.saveFailed": "保存失败：{detail}",
+    "err.deleteFailed": "删除失败：{detail}",
+    "err.exportFailed": "导出失败：{detail}",
+    "err.restoreFailed": "恢复失败：{detail}",
+    "err.runFailed": "执行失败：{detail}",
+    "err.testPushFailed": "测试推送失败：{detail}",
+    "err.clearFailed": "清空失败：{detail}",
+    "err.banFailed": "封禁失败：{detail}",
+    "err.unbanFailed": "解封失败：{detail}",
     "err.filterNameChars": "过滤器名称只能包含字母、数字、点、下划线与短横线",
     "err.httpStatus": "操作失败 (HTTP {code})",
+    "err.httpStatusWithDetail": "操作失败 (HTTP {code})：{detail}",
     "err.http": "请求失败 (HTTP {code})",
     "err.httpInline": "请求失败 (HTTP {code})",
     "err.httpPrefix": "请求失败 (HTTP",
@@ -1662,7 +1673,6 @@
     "notify.enablePushHelp": "When off, nothing is pushed and no background polling runs",
     "notify.eventsTitle": "Events",
     "notify.hint": "Push new bans and service errors to chat bots, or get desktop notifications",
-    "notify.historyCleared": "Notification history cleared",
     "notify.historyEmpty": "No records yet. ",
     "notify.historyEmptyOff": "Enable notifications to start recording events.",
     "notify.historyEmptyOn": "Events will appear here as they happen.",
@@ -2068,6 +2078,7 @@
     "log.autoRefresh": "Auto-refresh every 5 s",
     "log.autoRefreshShort": "Auto-refresh",
     "log.expand": "Expand",
+    "log.collapse": "Collapse",
     "log.levelAll": "All",
     "log.levelBan": "Ban",
     "log.levelUnban": "Unban",
@@ -2198,8 +2209,23 @@
     "err.fillIpOrCidr": "Enter an IP address or subnet",
     "err.fillJailName": "Enter a jail name",
     "err.generic": "Operation failed",
+    "err.switchSectionFailed": "Could not switch sections: {detail}",
+    "err.checkUpdateFailed": "Update check failed: {detail}",
+    "err.cleanFailed": "Cleanup failed: {detail}",
+    "err.syncFailed": "Sync failed: {detail}",
+    "err.createFailed": "Create failed: {detail}",
+    "err.saveFailed": "Save failed: {detail}",
+    "err.deleteFailed": "Delete failed: {detail}",
+    "err.exportFailed": "Export failed: {detail}",
+    "err.restoreFailed": "Restore failed: {detail}",
+    "err.runFailed": "Failed: {detail}",
+    "err.testPushFailed": "Test notification failed: {detail}",
+    "err.clearFailed": "Clear failed: {detail}",
+    "err.banFailed": "Ban failed: {detail}",
+    "err.unbanFailed": "Unban failed: {detail}",
     "err.filterNameChars": "Filter names may only contain letters, digits, dots, underscores and hyphens",
     "err.httpStatus": "Operation failed (HTTP {code})",
+    "err.httpStatusWithDetail": "Operation failed (HTTP {code}): {detail}",
     "err.http": "Request failed (HTTP {code})",
     "err.httpInline": "Request failed (HTTP {code})",
     "err.httpPrefix": "Request failed (HTTP",
@@ -2421,7 +2447,7 @@
   };
 
   /* 中文源文 -> key。键是「字符串字面量原文」的精确文本（含前后空格、含其中的 HTML 片段）。
-     同一段中文出现在多个模块时只收第一个作为规范 key，其余候选见 SRC2KEY_ALT。 */
+     同一段中文出现在多个模块时只收第一个作为规范 key。 */
   var SRC2KEY = {
     "启用该 Jail": "field.enabledLabel",
     "关闭后该 Jail 不会在 Fail2ban 中生效": "field.enabledHelp",
@@ -2854,7 +2880,6 @@
     "关闭后既不推送，也不做后台巡检": "notify.enablePushHelp",
     "通知事件": "notify.eventsTitle",
     "新封禁与服务异常可推送到 IM 机器人，也可用浏览器桌面通知提醒": "notify.hint",
-    "已清空通知记录": "notify.historyCleared",
     "暂无记录。": "notify.historyEmpty",
     "启用通知后开始记录事件。": "notify.historyEmptyOff",
     "事件发生时将在这里显示。": "notify.historyEmptyOn",
@@ -3271,96 +3296,8 @@
     "中文": "common.langZh",
     "English": "common.langEn",
   };
-
-  /* 同文异 key 的候选清单：按上下文挑合适的那个。 */
-  var SRC2KEY_ALT = {
-    "日志文件": ["dash.colLogFile","dash.logFile"],
-    "过滤器": ["nav.filters","jail.colFilter","filter.title"],
-    "Jail 管理": ["nav.jails","jail.title"],
-    "封禁管理": ["nav.bans","ban.title"],
-    "累计封禁": ["dash.colTotal","ban.totalBanned"],
-    "名称": ["jail.colName","notify.colName","notify.nameLabel","common.name"],
-    "通知设置": ["nav.notifications","notify.title"],
-    "到期时间": ["ban.colExpires","fnk.colExpires"],
-    "IP 地址": ["ban.colIp","fnk.ipLabel"],
-    "（无 IP）": ["fnk.noIps","fnk.noIpsBare"],
-    "，请重启或重载 Jail 使其生效": ["fnk.restartHint","fnk.savedRestartHint"],
-    "fnknock 联动": ["nav.fnknock","fnk.title"],
-    "\"   aria-label=\"移除": ["set.removeAria","set.removeAriaBare"],
-    "已保存": ["jail.saved","set.saved"],
-    "全局设置": ["nav.settings","set.title"],
-    "运行日志": ["nav.logs","log.title"],
-    "全部": ["jail.scopeAll","common.all"],
-    "未启用": ["notify.pollDisabled","common.disabledState"],
-    "已启用": ["jail.scopeEnabled","common.enabledState"],
-    "<div class=\"empty\">加载中…</div>": ["fnk.loadingInline","common.loadingInline"],
-    "未运行": ["jail.noneRunning","common.notRunning"],
-    "关闭": ["common.close","common.off"],
-    "本次不再提示": "update.dismiss",
-    "关闭这条提示": "update.dismissFail",
-    "运行中": ["jail.scopeActive","common.running"],
-    "<span class=\"badge ok\">运行中</span>": ["dash.badgeRunning","notify.badgeRunning"],
-    "<span class=\"badge warn\">未安装</span>": ["dash.badgeNotInstalled","fnk.badgeNotInstalled"],
-    "状态": ["notify.colStatus","common.status"],
-    "目标": ["notify.colTarget","common.target"],
-    "类型": ["notify.colType","common.type"],
-    "请先填写要处理的 IP 地址": ["fnk.needIps","err.fillIpFirst"],
-    "（无关联 Jail）": ["err.orphanJail","err.orphanJailBare"],
-    "{n} 行": ["log.lineCount","unit.rows"],
-    "累计 {n}": ["jail.statBansSub","jail.statFailedSub"],
-    "当前分类下没有过滤器。切到「全部」可以看到全部 {n} 个。": ["filter.noneInScope","filter.noneInScopeText"],
-    "{total} 个（启用 {enabled} 个）": ["notify.channelsCount","notify.channelsCountInline"],
-    "每 {n} 秒": ["notify.pollEvery","notify.pollEveryInline"],
-    "测试消息已发送：{detail}": ["notify.testSent","notify.testSentInline"],
-    "<div class=\"empty\">没有匹配的日志行。</div>": ["log.noMatchInline","log.noMatchInline2"],
-    "（重载失败：{detail}）": ["err.reloadFailedShort","fnk.reloadFailedInline"],
-    "连接正常：{url}（鉴权头 {header}，黑名单 {n} 条）": ["fnk.connected","fnk.connTitleInline","fnk.connectedInline"],
-    "已创建 Jail {name}": ["jail.createDone","jail.createdInline"],
-    "继承自 {name}：{value}": ["jail.inheritedFrom","jail.inheritedInline"],
-    "来源：{name}": ["jail.source","jail.sourceInline"],
-    "已覆盖（继承值：{value}），清空可恢复继承": ["jail.overriddenHint","jail.overriddenInline"],
-    "确定从 {jails} 解封 {ip}？": ["ban.confirmUnbanFrom","ban.confirmUnbanFromInline"],
-    "已解封 {done} 个，{failed} 个失败：": ["ban.unbannedPartial","ban.unbannedPartialInline"],
-    "确定删除备份「{name}」？": ["set.backupDeleteConfirm","set.backupDeleteConfirmInline"],
-    "删除 {name}.local？该过滤器会回落到系统自带版本。": ["filter.deleteConfirm","filter.deleteConfirmInline"],
-    "请填写「{field}」": ["err.fillField","err.fillFieldInline"],
-    "当前主题：{theme}（点击切换）": ["common.themeTip","common.themeTipInline"],
-    "已复制：{text}": ["common.copiedToast","common.copiedToastInline"],
-    "请求失败 (HTTP {code})": ["err.http","err.httpInline"],
-    "配置 Jail · {name}": ["jail.drawerTitle","jail.drawerTitleInline"],
-    "运行日志 · {name}": ["jail.logTitle","jail.logTitleInline"],
-    "设置已保存：封禁动作已切换为 {action}": ["fnk.savedSwitched","fnk.savedSwitchedInline"],
-    "已创建过滤器 {name}": ["filter.created","filter.createdPrefixInline"],
-  };
-
   /* 拼接片段 -> 整句模板。键 = 该行里相邻的中文片段按顺序 join('\u0000')。
      用它的意义：英文语序不能靠拼碎片还原，必须整句翻译再填占位符。 */
-  var LINE_TPL = {
-    " 天 \u0000 小时": { key: "unit.daysHours", params: ["d", "h"] },
-    " 小时 \u0000 分": { key: "unit.hoursMinutes", params: ["h", "m"] },
-    " 分 \u0000 秒": { key: "unit.minutesSeconds", params: ["m", "s"] },
-    "共配置 \u0000 个，启用 \u0000 个": { key: "dash.statJailsSub", params: ["configured", "enabled"] },
-    "当前观察中 \u0000 次": { key: "dash.statFailedSub", params: ["n"] },
-    "<span class=\"hint\">共 \u0000 项</span></div>": { key: "common.countInline", params: ["n"] },
-    "共 \u0000 项": { key: "common.count", params: ["n"] },
-    "<span class=\"badge accent\">已选中 \u0000 个 IP</span>": { key: "ban.selectedInline", params: ["n"] },
-    "<div class=\"card\"><h3>过滤器列表（\u0000）</h3>": { key: "filter.listInline", params: ["n"] },
-    "当前分类下没有过滤器。切到「全部」可以看到全部 \u0000 个。": { key: "filter.noneInScopeText", params: ["n"] },
-    "每 \u0000 秒": { key: "notify.pollEveryInline", params: ["n"] },
-    "（最近 \u0000 条）": { key: "common.recentCount", params: ["n"] },
-    "请填写「\u0000」": { key: "err.fillFieldInline", params: ["field"] },
-    "确定从敲门黑名单移除 \u0000？": { key: "fnk.removeConfirm", params: ["ip"] },
-    "确定解封选中的 \u0000 个 IP？": { key: "ban.confirmUnbanSelected", params: ["n"] },
-    "已解封 \u0000 个，\u0000 个失败：": { key: "ban.unbannedPartialInline", params: ["done", "failed"] },
-    "已解封 \u0000 个 IP": { key: "ban.unbannedCount", params: ["n"] },
-    "确定解封全部 \u0000 个 Jail 中的所有 IP？": { key: "ban.confirmUnbanAllJails", params: ["n"] },
-    "已解封 \u0000 个 Jail 的全部封禁": { key: "ban.unbannedAllJails", params: ["n"] },
-    "删除 \u0000.local？该过滤器会回落到系统自带版本。": { key: "filter.deleteConfirmInline", params: ["name"] },
-    "确定删除备份「\u0000」？": { key: "set.backupDeleteConfirmInline", params: ["name"] },
-    "连接正常：\u0000（鉴权头 \u0000，黑名单 \u0000 条）": { key: "fnk.connectedInline", params: ["url", "header", "n"] },
-    "确定从 \u0000、\u0000 解封 \u0000？": { key: "ban.confirmUnbanFromInline", params: ["jails", "ip"] },
-  };
-
   var listeners = [];
   var warned = {};   // 每个缺 key 只 warn 一次，避免刷屏
 
@@ -3408,28 +3345,6 @@
       return v === null || v === undefined ? m : String(v);
     });
   }
-
-  /* 按中文源文直接取 key。查不到返回空串，方便调用方回退。 */
-  function keyOf(src) {
-    return SRC2KEY[src] || '';
-  }
-
-  /* 拼接片段取整句模板：传片段数组，返回 { key, params } 或 null。 */
-  function tplOf(fragments) {
-    if (!fragments || !fragments.length) return null;
-    var k = Array.prototype.join.call(fragments, '\u0000');
-    return LINE_TPL[k] || null;
-  }
-
-  /* 拼接片段一步到位：命中模板就按 params 顺序填值，返回成品译文；未命中返回 ''。 */
-  function tLine(fragments, values) {
-    var tpl = tplOf(fragments);
-    if (!tpl) return '';
-    var params = {};
-    for (var i = 0; i < tpl.params.length; i++) params[tpl.params[i]] = values[i];
-    return t(tpl.key, params);
-  }
-
 /* 后端下发的 UI 文案是中文，前端按源文反查译文。
      查不到返回 null，调用方回退显示原文（绝不返回空串）。 */
   function tSrc(text) {
@@ -3464,10 +3379,7 @@
 
   global.I18N = {
     t: t,
-    keyOf: keyOf,
     tSrc: tSrc,
-    tplOf: tplOf,
-    tLine: tLine,
     setLang: setLang,
     currentLang: currentLang,
     onLangChange: onLangChange,
@@ -3475,8 +3387,6 @@
     LANGS: SUPPORTED,
     LANG_KEY: LANG_KEY,
     SRC2KEY: SRC2KEY,
-    SRC2KEY_ALT: SRC2KEY_ALT,
-    LINE_TPL: LINE_TPL,
     DICT: DICT
   };
 })(window);

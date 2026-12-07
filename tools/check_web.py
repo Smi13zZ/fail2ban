@@ -4,7 +4,7 @@
 这部分原先散在几个一次性脚本里，每次改完靠手跑；现在收进一道闸门，CI 与本地同一条命令。
 
   * 语法：用 node --check 逐个文件解析（没有 node 时明确报「跳过」，不假装通过）；
-  * i18n 反查表：i18n.js 里 SRC2KEY / SRC2KEY_ALT / LINE_TPL 引用的每个 key 都必须在
+  * i18n 反查表：i18n.js 里 SRC2KEY 引用的每个 key 都必须在
     字典里存在。这些表是手写的中文原文 → key 映射，漏改一处不会报错，
     表现只是某一句不跟着语言切换（一直显示中文）；
   * 页面装配：index.html 必须真的引用到样式表与两个脚本。少一个 <script> 不会报错，
@@ -173,7 +173,7 @@ def js_syntax(report, node):
 
 
 def reverse_tables(report):
-    """反查表里引用的 key 必须在字典里；LINE_TPL 的 params 个数要与占位符对得上。"""
+    """反查表（SRC2KEY）里引用的 key 必须在字典里。"""
     if not os.path.isfile(I18N):
         report.fail(G.rel(I18N), "找不到字典文件")
         return
@@ -207,7 +207,7 @@ def reverse_tables(report):
         return ""
 
     total = 0
-    for name in ("SRC2KEY", "SRC2KEY_ALT"):
+    for name in ("SRC2KEY",):
         body = block(name)
         if not body:
             report.fail(G.rel(I18N), "找不到 %s" % name)
@@ -219,23 +219,6 @@ def reverse_tables(report):
         for ref in sorted(set(refs) - keys):
             report.fail(G.rel(I18N), "%s 里引用了字典中没有的 key %r" % (name, ref))
 
-    body = block("LINE_TPL")
-    if body:
-        entries = re.findall(r"key:\s*\"([^\"]+)\"\s*,\s*params:\s*\[([^\]]*)\]", body)
-        for key, params in entries:
-            if key not in keys:
-                report.fail(G.rel(I18N), "LINE_TPL 里引用了字典中没有的 key %r" % key)
-                continue
-            count = len([p for p in params.split(",") if p.strip()])
-            total += 1
-            # 占位符个数：key 的译文里 {x} 的个数应 >= params 个数
-            value = re.search(r'"%s"\s*:\s*"(.*?)",?\s*$' % re.escape(key), src, re.M)
-            if value:
-                holes_in_text = len(re.findall(r"\{\w+\}", value.group(1)))
-                if holes_in_text < count:
-                    report.fail(G.rel(I18N),
-                                "LINE_TPL 的 %r 声明了 %d 个占位值，译文里只有 %d 个"
-                                % (key, count, holes_in_text))
     print("  反查表引用的 key %d 处已核对" % total)
 
 
