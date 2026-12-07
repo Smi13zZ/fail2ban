@@ -599,6 +599,23 @@ def list_events(since: int = 0, limit: int = 50) -> list[dict]:
 
 
 
+# ---------------------------------------------------------------------------
+# 双语消息
+# ---------------------------------------------------------------------------
+
+def ui_lang() -> str:
+    """当前界面语言：'zh' 或 'en'。
+
+    prefs.json 里 lang 为空表示「跟随浏览器」，那种情况下服务端推不出具体语言，
+    按中文处理 —— 与面板的默认语言一致。
+    """
+    try:
+        lang = str(store.load_prefs().get("lang") or "").strip().lower()
+    except Exception:                       # noqa: BLE001 - 读不到偏好不影响推送
+        return "zh"
+    return "en" if lang.startswith("en") else "zh"
+
+
 def render_title(zh: str, en: str, lang: str = "") -> str:
     """按语言挑一个标题（不拼双语）。lang 为空时读当前界面语言。"""
     if not lang:
