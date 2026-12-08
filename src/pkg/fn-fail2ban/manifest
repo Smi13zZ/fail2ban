@@ -13,5 +13,5 @@ desktop_applaunchname = fn-fail2ban.main
 service_port          = 18752
 checkport             = true
 ctl_stop              = true
-changelog             = 26.12.28 修升级装完后遮罩停在「正在刷新」不动：接口返回 200 空壳时按失败处理，收尾不再只依赖页面刷新。
+changelog             = 26.12.31 备份目录改为固定位置，不再支持自定义；修复备份设置页显示的路径与实际位置不一致的问题。
 checksum              = a84cecbdd688f69a27d8caceaa63e2ce
