@@ -146,17 +146,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: non
 ::-webkit-scrollbar-thumb:hover { background: var(--faint); background-clip: content-box; }
 
 .mono { font-family: var(--mono); font-size: 12.5px; }
-/* 只读路径展示：备份目录固定后不再用输入框，但要看起来像「一个位置」而不是
-   普通文本。等宽 + 底色 + 可换行（@appdata 下的路径在窄屏会超出一行）。 */
-.pathbox {
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--muted);
-  color: var(--text);
-  word-break: break-all;
-  line-height: 1.5;
-}
 .dim { color: var(--dim); }
 .faint { color: var(--faint); }
 .spacer { flex: 1; }

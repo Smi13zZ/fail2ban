@@ -2162,9 +2162,11 @@
       '<div class="card-hint">' + esc(t('maint.exportHint')) + '</div>' +
       '<div class="card-note">' + esc(t('maint.exportScope')) + '</div>' +
       '<div class="sep"></div>' +
+      // 目录固定后只留一行实际路径。原先这里还有一行「默认目录」——
+      // 那是「可调目录」时代的产物（实际值 vs 默认值），现在两者恒等，
+      // 并排列出同一串路径只会让人以为哪里还能改。
       '<dl class="kv">' +
       kv(t('maint.dirLabel'), '<span class="mono">' + esc(data.directory || '—') + '</span>') +
-      kv(t('maint.defaultDir'), '<span class="mono">' + esc(data.defaultDirectory || '—') + '</span>') +
       '</dl></div>';
 
     // ② 自动备份
@@ -2185,11 +2187,9 @@
       '<input type="number" id="bkKeep" min="1" max="200" value="' + esc(settings.keep) + '">' +
       '<div class="hint">' + t('set.backupKeepHelp') + '</div></div>' +
       '</div>' +
-      '<div class="field"><label>' + t('set.backupDir') + '</label>' +
-      // 备份目录固定，不可编辑：位置由后端决定（<var>/backups），
-      // 与另外三款一致。这里只展示，不做输入框，避免用户以为能改。
-      '<div class="mono pathbox" id="bkDirectory">' + esc(data.directory || '') + '</div>' +
-      '<div class="hint">' + t('set.backupDirFixedHelp') + '</div></div>' +
+      // 目录固定，不再在这里重复一遍路径 —— 上面「导出」卡片里已经列了。
+      // 只留一句说明位置固定，避免用户找「哪里能改」。
+      '<div class="hint">' + t('set.backupDirFixedHelp') + '</div>' +
       '<div class="swrow last">' +
       '<div class="swtext"><div class="swname">' + esc(t('set.backupIncludeNotif')) + '</div>' +
       '<div class="hint">' + esc(t('set.backupIncludeNotifHelp')) + '</div></div>' +
