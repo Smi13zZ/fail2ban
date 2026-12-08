@@ -103,17 +103,25 @@ def run():
     check(not os.path.isdir(legacy), "旧目录已被迁移逻辑清掉")
     check(os.listdir(current) == ["a.bak"], "快照在新目录里", repr(os.listdir(current)))
 
-    print("[E] _clean_stored_directory 收敛旧默认路径")
+    print("[E] 目录固定：resolve_directory 无视 settings 里的 directory")
     import backup as B
-    old_share = "/vol1/@appshare/fn-fail2ban/backup"
-    check(B._clean_stored_directory(old_share) == "",
-          "旧共享区默认路径 -> 空串", repr(B._clean_stored_directory(old_share)))
-    old_var = os.path.join(store.VAR_DIR, "backup")
-    check(B._clean_stored_directory(old_var) == "",
-          "旧 var/backup -> 空串", repr(B._clean_stored_directory(old_var)))
-    check(B._clean_stored_directory("/vol2/1000/mybackup") == "/vol2/1000/mybackup",
-          "用户自定义路径原样保留", repr(B._clean_stored_directory("/vol2/1000/mybackup")))
-    check(B._clean_stored_directory("") == "", "空串保持空串")
+    # 目录固定后不再有「收敛旧路径」这一步，改成断言「怎么传都不会变」。
+    for given in ("/vol1/@appshare/fn-fail2ban/backup",
+                  os.path.join(store.VAR_DIR, "backup"),
+                  "/vol2/1000/mybackup",
+                  "/tmp/somewhere",
+                  ""):
+        got = B.resolve_directory({"directory": given})
+        check(os.path.normpath(got) == os.path.normpath(current),
+              "settings.directory=%r 被忽略" % (given,), got)
+
+    print("[E2] save_settings 不接受 directory，并把它清成空串")
+    saved = B.save_settings({"directory": "/tmp/evil", "keep": 5})
+    check(saved["directory"] == "", "落盘时 directory 被清空", repr(saved["directory"]))
+    check(saved["keep"] == 5, "其它字段照常保存", repr(saved.get("keep")))
+    on_disk = store.read_json(B.SETTINGS_FILE) or {}
+    check(on_disk.get("directory") == "", "文件里也是空串", repr(on_disk.get("directory")))
+    check(not os.path.isdir("/tmp/evil"), "没有在指定位置建目录")
 
     print("[F] default_directory 不再指向 @appshare")
     d = B.default_directory()
@@ -224,6 +232,35 @@ def run():
     check(cleaned["ok"] is True, "没有把成功改成失败")
     check(B._clean_last_status(None) is None, "None 原样返回")
     check(B._clean_last_status("x") == "x", "非 dict 原样返回")
+
+    print("[M] 改写过的 lastStatus 必须写回磁盘")
+    # 26.12.30 的实测 bug：只在内存里改，面板每次读到的还是文件里那句旧路径。
+    reset()
+    store.ensure_dirs()
+    store.atomic_write_json(B.SETTINGS_FILE, {
+        "enabled": True,
+        "directory": "/vol1/@appshare/fn-fail2ban/backup",
+        "intervalHours": 24,
+        "keep": 7,
+        "includeNotifications": True,
+        "lastAttemptAt": 1,
+        "lastSuccessAt": 1,
+        "lastStatus": {"ok": True,
+                       "message": "已备份到 /vol1/@appshare/fn-fail2ban/backup",
+                       "name": "x.tar.gz", "time": 1},
+    })
+    loaded = B.load_settings()
+    check("/@appshare/" not in (loaded.get("lastStatus") or {}).get("message", ""),
+          "内存里已改写", (loaded.get("lastStatus") or {}).get("message"))
+    on_disk = store.read_json(B.SETTINGS_FILE) or {}
+    disk_msg = (on_disk.get("lastStatus") or {}).get("message", "")
+    check("/@appshare/" not in disk_msg, "磁盘上也改写了", disk_msg)
+    check(on_disk.get("directory") == "", "磁盘上的 directory 也清空了",
+          repr(on_disk.get("directory")))
+    # 二次读取必须稳定（不能每次都改写、每次都不一样）
+    again = B.load_settings()
+    check((again.get("lastStatus") or {}).get("message") == disk_msg,
+          "二次读取结果稳定")
 
     if os.path.isdir(WORK):
         shutil.rmtree(WORK, ignore_errors=True)

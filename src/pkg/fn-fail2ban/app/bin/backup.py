@@ -70,8 +70,19 @@ def load_settings() -> dict:
         settings["keep"] = max(1, min(int(settings.get("keep") or DEFAULT_KEEP), 200))
     except (TypeError, ValueError):
         settings["keep"] = DEFAULT_KEEP
-    settings["directory"] = _clean_stored_directory(settings.get("directory"))
-    settings["lastStatus"] = _clean_last_status(settings.get("lastStatus"))
+    settings["directory"] = ""
+    cleaned_status = _clean_last_status(settings.get("lastStatus"))
+    settings["lastStatus"] = cleaned_status
+    # 改写过的 lastStatus 要落回磁盘。只在内存里改的话，面板每次读到的还是
+    # 文件里那句旧路径（26.12.30 的实测就是这样：代码改了、界面没变）。
+    if isinstance(stored, dict) and cleaned_status != stored.get("lastStatus"):
+        try:
+            stored = dict(stored)
+            stored["lastStatus"] = cleaned_status
+            stored["directory"] = ""
+            store.atomic_write_json(SETTINGS_FILE, stored)
+        except OSError:
+            pass
     return settings
 
 
@@ -96,53 +107,9 @@ def _clean_last_status(status):
     return out
 
 
-def _clean_stored_directory(raw) -> str:
-    """把一个「已固化的备份目录」收敛回空串（= 跟随默认）。
-
-    26.12.30 改了默认落点并把目录名从 ``backup`` 换成 ``backups``。老用户若
-    在面板里点过一次保存，draft 里那份**解析后**的旧路径就会被写进 backup.json，
-    升级后备份继续往共享区写 —— 默认值改了、行为没改，比不改还糟。
-
-    所以这里把「指向旧默认位置」的值当成空串处理：语义上它本来就是「跟随默认」，
-    只是当年被固化了。真正的自定义路径（用户自己选的别的目录）原样保留。
-    """
-    text = (raw or "").strip() if isinstance(raw, str) else ""
-    if not text:
-        return ""
-    normalized = _normalize_for_check(text)
-    # 旧默认位置在共享区，形如 /vol<N>/@appshare/fn-fail2ban/backup。
-    # 这里按正则认，不依赖 volume_roots()：那玩意要真的 glob 到挂载点，
-    # 在测试环境或把数据盘拔掉的机器上会返回空，于是这条收敛就悄悄失效了。
-    if _LEGACY_SHARE_RE.match(normalized):
-        return ""
-    if normalized == _normalize_for_check(os.path.join(store.VAR_DIR, LEGACY_SHARE_SUBDIR)):
-        return ""
-    return text
-
-
 def _normalize_for_check(path: str) -> str:
     """统一分隔符后再比较，便于在非 POSIX 平台上验证同一套规则。"""
     return os.path.normpath(path).replace("\\", "/")
-
-
-def validate_directory(raw: str) -> tuple[str, str | None]:
-    """校验备份目录，返回 (规范化路径, 错误信息)。"""
-    text = (raw or "").strip()
-    if not text:
-        return "", None
-    if not os.path.isabs(text):
-        return text, "备份目录必须是绝对路径"
-
-    resolved = os.path.normpath(os.path.abspath(text))
-    if "/" in (_normalize_for_check(text), _normalize_for_check(resolved)):
-        return resolved, "不能直接使用根目录作为备份目录"
-
-    for candidate in (text, resolved):
-        normalized = _normalize_for_check(candidate)
-        for prefix in FORBIDDEN_PREFIXES:
-            if normalized == prefix or normalized.startswith(prefix + "/"):
-                return resolved, f"不允许使用系统目录 {prefix} 作为备份目标"
-    return resolved, None
 
 
 def save_settings(updates: dict) -> dict:
@@ -151,14 +118,10 @@ def save_settings(updates: dict) -> dict:
         settings["enabled"] = bool(updates["enabled"])
     if "includeNotifications" in updates:
         settings["includeNotifications"] = bool(updates["includeNotifications"])
-    if "directory" in updates:
-        resolved, error = validate_directory(str(updates.get("directory") or ""))
-        if error:
-            raise ValueError(error)
-        # 与当前默认位置一致时存空串，保持“跟随默认”的语义。
-        # 面板会把已解析的路径预填进输入框，用户点一次保存就把它固化下来，
-        # 之后调整默认目录（例如应用改名）也带不动这些用户了。
-        settings["directory"] = "" if resolved == default_directory() else resolved
+    # directory 不再接受修改：位置固定为 <var>/backups，见 resolve_directory()。
+    # 老配置里可能还留着这个键，落盘时统一清成空串，免得界面上显示一个
+    # 与实际落点不符的路径。
+    settings["directory"] = ""
     for key, low, high in (("intervalHours", 1, 720), ("keep", 1, 200)):
         if key in updates:
             try:
@@ -170,13 +133,8 @@ def save_settings(updates: dict) -> dict:
     return settings
 
 
-def volume_roots() -> list[str]:
-    """fnOS 的存储空间挂载点，形如 /vol1、/vol2。"""
-    return sorted(path for path in glob.glob("/vol[0-9]*") if os.path.isdir(path))
-
-
 def default_directory() -> str:
-    """默认备份目录：应用数据目录下的 ``backups``。
+    """备份目录（固定）：应用数据目录下的 ``backups``。
 
     这里刻意**不用** ``@appshare``。共享区对 Administrators 组是敞开读的
     （/vol1 以 trimacl 挂载，权限位会被绕过），而备份是恢复用的中间产物，
@@ -209,22 +167,32 @@ _LEGACY_SHARE_RE_LOOSE = re.compile(
 )
 
 
-def legacy_share_directory() -> str:
-    """26.12.30 之前归档备份的默认落点（共享区）。
+def legacy_share_directories() -> list[str]:
+    """26.12.30 之前归档备份可能落在的共享区目录（用于迁移历史文件）。
 
-    只在迁移旧文件时用。用户若在设置里显式选了某个目录，那不在这里的管辖范围。
+    直接 glob 物理路径，不依赖挂载点枚举函数：数据盘离线时后者返回空，
+    迁移就会悄悄跳过。
     """
-    volumes = volume_roots()
-    root = "/vol1" if "/vol1" in volumes else (volumes[0] if volumes else "")
-    if not root:
-        return ""
-    return os.path.join(root, APPSHARE_NAME, APP_FOLDER_NAME, LEGACY_SHARE_SUBDIR)
+    return sorted(glob.glob("/vol*/" + APPSHARE_NAME + "/" + APP_FOLDER_NAME
+                            + "/" + LEGACY_SHARE_SUBDIR))
 
 
 def resolve_directory(settings: dict | None = None) -> str:
-    settings = settings or load_settings()
-    raw = (settings.get("directory") or "").strip()
-    return raw if raw else default_directory()
+    """备份目录。**固定**，不再接受用户配置。
+
+    26.12.31 起与其他三个产品线对齐：备份只落在 ``<var>/backups``，面板上不再
+    提供可调目录。理由有三条：
+
+      * 备份里有 prefs（含 updateToken）与托管配置，位置可调意味着用户可以把
+        它指到共享区，而共享区对 Administrators 组是敞开读的；
+      * 「目录可调」原本带来的是「多个位置都可能放着备份」——列表、轮转、
+        恢复要各自去猜，而四个产品线里只有这一个允许改；
+      * 真要让用户拿走，面板已经有「导出到文件夹 / 下载」，那是显式的动作，
+        不需要靠改目录实现。
+
+    参数保留是为了兼容调用方的签名，但不再读取 settings 里的 directory。
+    """
+    return default_directory()
 
 
 def migrate_archives() -> int:
@@ -246,33 +214,31 @@ def migrate_archives() -> int:
 
 
 def _move_legacy_archives() -> int:
-    legacy = legacy_share_directory()
-    if not legacy or not os.path.isdir(legacy):
-        return 0
-    target = resolve_directory({"directory": ""})
-    if os.path.abspath(legacy) == os.path.abspath(target):
-        return 0
-    try:
-        os.makedirs(target, exist_ok=True)
-    except OSError:
-        return 0
+    """把历史共享区目录里的归档搬进固定目录。可能有多处（/vol1、/vol2…）。"""
+    target = default_directory()
     moved = 0
-    for path in glob.glob(os.path.join(legacy, f"{ARCHIVE_PREFIX}-*.tar.gz")):
-        name = os.path.basename(path)
-        dest = os.path.join(target, name)
-        if os.path.exists(dest):
+    for legacy in legacy_share_directories():
+        if os.path.abspath(legacy) == os.path.abspath(target):
             continue
         try:
-            os.replace(path, dest)
-            moved += 1
+            os.makedirs(target, exist_ok=True)
         except OSError:
+            break
+        for path in glob.glob(os.path.join(legacy, f"{ARCHIVE_PREFIX}-*.tar.gz")):
+            name = os.path.basename(path)
+            dest = os.path.join(target, name)
+            if os.path.exists(dest):
+                continue
             try:
-                shutil.copy2(path, dest)
-                os.unlink(path)
+                os.replace(path, dest)
                 moved += 1
             except OSError:
-                continue
-    if moved:
+                try:
+                    shutil.copy2(path, dest)
+                    os.unlink(path)
+                    moved += 1
+                except OSError:
+                    continue
         # 旧目录整棵（含 fn-fail2ban 这一层）在搬空后应当一起消失，
         # 否则「应用文件」里会一直挂着一个空目录。
         for candidate in (legacy, os.path.dirname(legacy)):
@@ -290,7 +256,7 @@ def _tighten_archive_modes() -> None:
     归档里有 prefs（含 updateToken 字段）与托管配置，tarfile 按 0666&~umask 建
     文件，不显式收紧就是 644。每次启动都过一遍，历史遗留也跟着修好。
     """
-    directory = resolve_directory({"directory": ""})
+    directory = default_directory()
     for path in glob.glob(os.path.join(directory, f"{ARCHIVE_PREFIX}-*.tar.gz")):
         try:
             if stat.S_IMODE(os.stat(path).st_mode) == 0o600:
@@ -301,41 +267,6 @@ def _tighten_archive_modes() -> None:
             os.chmod(path, 0o600)
         except OSError:
             pass
-
-
-def list_locations(roots: list[str] | None = None) -> list[dict]:
-    """列出可选的备份位置：默认位置 + fnOS 存储空间及其共享文件夹。"""
-    items = [{
-        "path": "",
-        "kind": "default",
-        "label": f"默认（{default_directory()}）",
-        "defaultDir": default_directory(),
-    }]
-    for volume in (volume_roots() if roots is None else roots):
-        if not os.path.isdir(volume):
-            continue
-        items.append({
-            "path": volume,
-            "kind": "volume",
-            "label": f"{volume}（存储空间根目录）",
-            "volume": volume,
-        })
-        try:
-            entries = sorted(os.listdir(volume))
-        except OSError:
-            continue
-        for entry in entries:
-            full = os.path.join(volume, entry)
-            if entry.startswith(".") or not os.path.isdir(full):
-                continue
-            items.append({
-                "path": full,
-                "kind": "share",
-                "label": f"{entry}  （位于 {volume}）",
-                "name": entry,
-                "volume": volume,
-            })
-    return items
 
 
 # ---------------------------------------------------------------------------

@@ -1277,9 +1277,9 @@ def h_backup_get(handler, params, body):
     settings = backup.load_settings()
     return {
         "settings": settings,
-        "locations": backup.list_locations(),
-        "directory": backup.resolve_directory(settings),
-        "defaultDirectory": backup.resolve_directory({"directory": ""}),
+        # 备份目录固定，不再下发可选位置列表。前端据此把输入框渲染成只读路径。
+        "directory": backup.default_directory(),
+        "fixed": True,
         "backups": backup.list_backups(settings),
     }
 
@@ -1292,7 +1292,8 @@ def h_backup_put(handler, params, body):
     return {
         "ok": True,
         "settings": settings,
-        "directory": backup.resolve_directory(settings),
+        "directory": backup.default_directory(),
+        "fixed": True,
         "backups": backup.list_backups(settings),
     }
 

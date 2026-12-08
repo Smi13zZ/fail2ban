@@ -2132,10 +2132,9 @@
 
   function backupSettingsFromForm() {
     var settings = JSON.parse(JSON.stringify(state.backup.settings));
-    var directory = $('#bkDirectory');
     var interval = $('#bkInterval');
     var keep = $('#bkKeep');
-    if (directory) settings.directory = directory.value.trim();
+    // 目录不可调，不再从表单读取；后端固定为 <var>/backups。
     if (interval) settings.intervalHours = parseInt(interval.value, 10) || 24;
     if (keep) settings.keep = parseInt(keep.value, 10) || 10;
     return settings;
@@ -2187,22 +2186,10 @@
       '<div class="hint">' + t('set.backupKeepHelp') + '</div></div>' +
       '</div>' +
       '<div class="field"><label>' + t('set.backupDir') + '</label>' +
-      '<input type="text" id="bkDirectory" list="bkLocations" value="' +
-      esc(data.directory || '') + '" placeholder="' + esc(t('set.backupDirPlaceholder')) + '">' +
-      '<datalist id="bkLocations">' +
-      (data.locations || []).map(function (item) {
-        // 后端给 kind + 路径变量，标签在本地按语言拼，英文界面才不会出现中文
-        var label = item.label;
-        if (item.kind === 'default') {
-          label = t('set.backupLocDefault', { path: item.defaultDir || '' });
-        } else if (item.kind === 'volume') {
-          label = t('set.backupLocVolume', { volume: item.volume || item.path });
-        } else if (item.kind === 'share') {
-          label = t('set.backupLocShare', { name: item.name || '', volume: item.volume || '' });
-        }
-        return '<option value="' + esc(item.path) + '">' + esc(tSrc(label)) + '</option>';
-      }).join('') + '</datalist>' +
-      '<div class="hint">' + t('set.backupDirHelp') + '</div></div>' +
+      // 备份目录固定，不可编辑：位置由后端决定（<var>/backups），
+      // 与另外三款一致。这里只展示，不做输入框，避免用户以为能改。
+      '<div class="mono pathbox" id="bkDirectory">' + esc(data.directory || '') + '</div>' +
+      '<div class="hint">' + t('set.backupDirFixedHelp') + '</div></div>' +
       '<div class="swrow last">' +
       '<div class="swtext"><div class="swname">' + esc(t('set.backupIncludeNotif')) + '</div>' +
       '<div class="hint">' + esc(t('set.backupIncludeNotifHelp')) + '</div></div>' +
