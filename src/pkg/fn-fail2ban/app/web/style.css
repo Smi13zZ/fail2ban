@@ -737,33 +737,49 @@ input[type="checkbox"]:focus-visible {
 .switch input { width: auto; }
 .field > label.switch { display: inline-flex; margin-bottom: 0; }
 
+/* 开关画成勾选框，不再用胶囊拨杆。
+   胶囊在窄屏上占了 40px 宽、22px 高，一屏能放的条目少一半；而这里每个开关
+   都是「一行一个」的独立选项，不是「开/关」二态的表盘，勾选框更合适。
+   仍然是 <button role="switch">：Tab 可达、Enter/Space 可切换、读屏能读出状态，
+   只是视觉上从拨杆换成方框 + 对勾。
+
+   尺寸取 18px 而不是 15px：这是唯一一处「手机上要能点准、桌面上要看得清」的
+   控件，1 倍像素密度下 15px 方框里的 2px 对勾会糊成一个实心块（实测截图确认）。 */
 .switch-track {
   position: relative;
-  width: 40px;
-  height: 22px;
-  flex: 0 0 40px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
   padding: 0;
   appearance: none;
   -webkit-appearance: none;
-  border-radius: 999px;
-  background: var(--muted);
-  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  border: 1.5px solid var(--border);
   cursor: pointer;
-  transition: background .18s, border-color .18s;
+  transition: background .12s, border-color .12s;
+  vertical-align: middle;
 }
-.switch-track::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--faint);
-  transition: transform .18s, background .18s;
+.switch-track:hover { border-color: var(--faint); }
+.switch-track:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 30%, transparent);
 }
 .switch-track.on { background: var(--primary); border-color: var(--primary); }
-.switch-track.on::after { transform: translateX(18px); background: var(--primary-fg); }
+/* 对勾用两条边画：5×10 的直角旋转 45°，居中偏上。
+   线宽 2px，在 18px 方框里够粗，1 倍密度下也不会糊。 */
+.switch-track.on::after {
+  content: "";
+  position: absolute;
+  left: 5.5px;
+  top: 2.5px;
+  width: 5px;
+  height: 10px;
+  border: solid var(--primary-fg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  background: transparent;
+}
 
 /* ---------------------------------------------------------- 表单排布 --- */
 
@@ -2025,9 +2041,16 @@ details.raw pre {
   select, textarea { height: 38px; }
   textarea { height: auto; min-height: 120px; }
   .segmented button { height: 34px; padding: 0 12px; }
-  .switch-track { width: 46px; height: 26px; flex-basis: 46px; }
-  .switch-track::after { width: 20px; height: 20px; }
-  .switch-track.on::after { transform: translateX(20px); }
+  /* 勾选框在手机上也保持方形。这一条原先是「胶囊拨杆在手机上放大到 46×26
+     便于点按」；改成勾选框后照搬那组数字会得到一个扁矩形，所以这里只放大
+     到 20px 见方，靠 .swrow 的整行高度提供触控区（行高 44px，远超 24px 下限）。 */
+  .switch-track { width: 20px; height: 20px; flex-basis: 20px; }
+  .switch-track.on::after {
+    left: 6px;
+    top: 3px;
+    width: 5px;
+    height: 10px;
+  }
   /* 白名单行在手机上加高一点，删除按钮用 .btn.sm 的 32px 触控高度 */
   .ip-row { padding: 9px 10px; }
 
