@@ -743,19 +743,19 @@ input[type="checkbox"]:focus-visible {
    仍然是 <button role="switch">：Tab 可达、Enter/Space 可切换、读屏能读出状态，
    只是视觉上从拨杆换成方框 + 对勾。
 
-   尺寸取 18px 而不是 15px：这是唯一一处「手机上要能点准、桌面上要看得清」的
-   控件，1 倍像素密度下 15px 方框里的 2px 对勾会糊成一个实心块（实测截图确认）。 */
+   尺寸 15px 与标题字号（13.5px）相称。对齐见下面 .swrow .switch-track：
+   必须靠 align-self 顶到标题那一行，不能用行居中。 */
 .switch-track {
   position: relative;
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
   padding: 0;
   appearance: none;
   -webkit-appearance: none;
-  border-radius: 4px;
+  border-radius: 3.5px;
   background: transparent;
-  border: 1.5px solid var(--border);
+  border: 1px solid var(--border);
   cursor: pointer;
   transition: background .12s, border-color .12s;
   vertical-align: middle;
@@ -766,15 +766,14 @@ input[type="checkbox"]:focus-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 30%, transparent);
 }
 .switch-track.on { background: var(--primary); border-color: var(--primary); }
-/* 对勾用两条边画：5×10 的直角旋转 45°，居中偏上。
-   线宽 2px，在 18px 方框里够粗，1 倍密度下也不会糊。 */
+/* 对勾用两条边画：4×8 的直角旋转 45°。尺寸按 15px 方框算。 */
 .switch-track.on::after {
   content: "";
   position: absolute;
-  left: 5.5px;
-  top: 2.5px;
-  width: 5px;
-  height: 10px;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
   border: solid var(--primary-fg);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
@@ -2041,16 +2040,19 @@ details.raw pre {
   select, textarea { height: 38px; }
   textarea { height: auto; min-height: 120px; }
   .segmented button { height: 34px; padding: 0 12px; }
-  /* 勾选框在手机上也保持方形。这一条原先是「胶囊拨杆在手机上放大到 46×26
-     便于点按」；改成勾选框后照搬那组数字会得到一个扁矩形，所以这里只放大
-     到 20px 见方，靠 .swrow 的整行高度提供触控区（行高 44px，远超 24px 下限）。 */
-  .switch-track { width: 20px; height: 20px; flex-basis: 20px; }
+  /* 勾选框在手机上保持 16px：比桌面大 1px 便于点按，但不至于比标题还显眼。
+     触控区由 .swrow 的整行高度提供（44px 以上，远超 24px 下限），按钮本身
+     不需要放大。这一条原先是「胶囊拨杆放大到 46×26」，改成勾选框后照搬那组
+     数字会得到一个扁矩形。 */
+  .switch-track { width: 16px; height: 16px; flex-basis: 16px; }
   .switch-track.on::after {
-    left: 6px;
-    top: 3px;
-    width: 5px;
-    height: 10px;
+    left: 4px;
+    top: 1px;
+    width: 4px;
+    height: 8px;
   }
+  /* 手机上标题行高与桌面一致（20.925px），偏移同样取 3px */
+  .swrow .switch-track { margin-top: 3px; }
   /* 白名单行在手机上加高一点，删除按钮用 .btn.sm 的 32px 触控高度 */
   .ip-row { padding: 9px 10px; }
 
@@ -3269,7 +3271,17 @@ html[data-density="compact"] .ttable td { padding-top: 6px; padding-bottom: 6px;
 .swtext { flex: 1; min-width: 0; }
 .swname { font-size: 13.5px; font-weight: 500; }
 .swrow .hint { margin-top: 2px; }
-.swrow .switch-track { margin-left: auto; flex: 0 0 auto; }
+/* 勾选框要对齐**标题那一行**，不是整行垂直居中。
+   行里有标题 + 提示两段文字时，整体居中会把勾选框压到两段中间（实测比标题
+   中心低 10.7–20.3px，且随提示行数变化）。改成顶部对齐 + 用标题的行高把
+   勾选框压到它的垂直中心：标题 line-height 20.925px、方框 15px，
+   偏移 (20.925-15)/2 ≈ 3px。 */
+.swrow .switch-track {
+  margin-left: auto;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 3px;
+}
 /* 行尾的单个输入框（轮询间隔）贴右，宽度按数字框收窄 */
 .swrow > input[type="number"] { flex: 0 0 120px; width: 120px; margin-left: auto; }
 
