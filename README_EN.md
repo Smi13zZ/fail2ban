@@ -1,3 +1,5 @@
+> **Project status**: This repository preserves the complete development process and usage guide for Fail2ban. Future versions will mainly be maintained in the fnOS App Store; the version here remains a feature-complete final release that can be downloaded and used directly.
+
 <div align="center">
 
 <img src="src/pkg/fn-fail2ban/app/ui/images/icon_256.png" width="104" alt="Fail2ban">
